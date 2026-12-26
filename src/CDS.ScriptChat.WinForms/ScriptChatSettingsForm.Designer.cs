@@ -69,7 +69,6 @@ partial class ScriptChatSettingsForm
         //
         // ScriptChatSettingsForm
         //
-        AcceptButton = _closeButton;
         AutoScaleDimensions = new System.Drawing.SizeF(7F, 15F);
         AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
         CancelButton = _closeButton;

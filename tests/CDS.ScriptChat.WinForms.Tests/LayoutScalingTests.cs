@@ -66,6 +66,15 @@ public sealed class LayoutScalingTests
     }
 
     [TestMethod]
+    public void SettingsForm_EnterKey_IsNotBoundToAButton()
+    {
+        using var form = new ScriptChatSettingsForm();
+
+        // Bound to Close, it threw away a key the user had just typed.
+        form.AcceptButton.Should().BeNull();
+    }
+
+    [TestMethod]
     public void SettingsForm_LongStatusMessage_WrapsRatherThanRunningOffTheEdge()
     {
         using var form = new ScriptChatSettingsForm();
