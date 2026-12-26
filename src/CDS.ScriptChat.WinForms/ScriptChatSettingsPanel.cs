@@ -1,11 +1,8 @@
 using System.ComponentModel;
-using System.Diagnostics;
 
 using CDS.ScriptChat.Core;
 
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace CDS.ScriptChat.WinForms;
 
@@ -14,24 +11,40 @@ namespace CDS.ScriptChat.WinForms;
 /// works before using it.
 /// </summary>
 /// <remarks>
-/// The key is held in the text box only as long as it takes to store it, and is written
-/// through <see cref="IApiKeyStore"/> — never logged, never put in a status message, and never
-/// sent anywhere but the provider's own SDK call (D3).
+/// The key is held only as long as it is on screen, and is written through
+/// <see cref="IApiKeyStore"/> — never logged, never put in a status message, and never sent
+/// anywhere but the provider's own SDK call (D3). Only drawing is handled here; the behaviour is
+/// <see cref="ScriptChatSettingsController"/>'s (D28).
 /// </remarks>
 public partial class ScriptChatSettingsPanel : UserControl
 {
-    private readonly Dictionary<ScriptChatProvider, IReadOnlyList<string>> _fetchedModelIds = [];
-    private IApiKeyStore? _keyStore;
-    private ILoggerFactory? _loggerFactory;
-    private ILogger _logger = NullLogger.Instance;
-    private bool _suppressProviderChange;
-    private CancellationTokenSource? _modelFetchCancellation;
+    /// <summary>
+    /// Set while the controls are being updated from the controller. Refilling the model list
+    /// changes the combo box's text on the way through, which must not be taken for user input.
+    /// </summary>
+    private bool _showingControllerState;
 
     /// <summary>Initialises a new instance of the <see cref="ScriptChatSettingsPanel"/> class.</summary>
     public ScriptChatSettingsPanel()
     {
         InitializeComponent();
-        PopulateProviders();
+
+        ShowControllerState(() =>
+        {
+            foreach (var provider in Controller.Providers)
+            {
+                _providerComboBox.Items.Add(provider);
+            }
+
+            _providerComboBox.SelectedItem = Controller.SelectedProvider;
+            ShowModels();
+        });
+
+        _modelComboBox.TextChanged += OnModelTextChanged;
+        _apiKeyTextBox.TextChanged += (_, _) => Controller.ApiKey = _apiKeyTextBox.Text;
+
+        Controller.PropertyChanged += OnControllerPropertyChanged;
+        Controller.ConfigurationApplied += OnControllerConfigurationApplied;
     }
 
     /// <summary>
@@ -47,26 +60,9 @@ public partial class ScriptChatSettingsPanel : UserControl
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public IApiKeyStore? KeyStore
     {
-        get => _keyStore;
-        set
-        {
-            _keyStore = value;
-            LoadStoredKeyForSelectedProvider();
-            _ = RefreshModelsAsync();
-        }
+        get => Controller.KeyStore;
+        set => Controller.KeyStore = value;
     }
-
-    /// <summary>
-    /// Gets or sets where every new panel gets its live model list from. Tests replace it so that
-    /// constructing a panel with a stored key never reaches a real provider.
-    /// </summary>
-    internal static Func<ScriptChatProvider, string, CancellationToken, Task<IReadOnlyList<ScriptChatModelInfo>>> DefaultModelListSource { get; set; } =
-        ScriptChatModelCatalog.ListModelsAsync;
-
-    /// <summary>Gets or sets where this panel gets its live model list from.</summary>
-    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    internal Func<ScriptChatProvider, string, CancellationToken, Task<IReadOnlyList<ScriptChatModelInfo>>> ModelListSource { get; set; } =
-        DefaultModelListSource;
 
     /// <summary>
     /// Gets or sets the factory the panel logs through, including the connection test it runs.
@@ -80,151 +76,116 @@ public partial class ScriptChatSettingsPanel : UserControl
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public ILoggerFactory? LoggerFactory
     {
-        get => _loggerFactory;
-        set
-        {
-            _loggerFactory = value;
-            _logger = value?.CreateLogger(typeof(ScriptChatSettingsPanel)) ?? NullLogger.Instance;
-        }
+        get => Controller.LoggerFactory;
+        set => Controller.LoggerFactory = value;
     }
 
     /// <summary>Gets the provider currently selected.</summary>
     [Browsable(false)]
-    public ScriptChatProvider SelectedProvider =>
-        _providerComboBox.SelectedItem as ScriptChatProvider? ?? ScriptChatProvider.Claude;
+    public ScriptChatProvider SelectedProvider => Controller.SelectedProvider;
 
     /// <summary>Gets the model ID currently entered or selected.</summary>
     [Browsable(false)]
-    public string SelectedModelId => _modelComboBox.Text.Trim();
+    public string SelectedModelId => Controller.ModelId.Trim();
 
     /// <summary>
     /// Gets a value indicating whether a key is present for the selected provider — without
     /// exposing the key itself.
     /// </summary>
     [Browsable(false)]
-    public bool HasApiKey => _apiKeyTextBox.Text.Trim().Length > 0;
+    public bool HasApiKey => Controller.HasApiKey;
+
+    /// <summary>Gets what this panel is a view over.</summary>
+    internal ScriptChatSettingsController Controller { get; } = new();
 
     /// <summary>
     /// Builds the client options from what is currently on screen.
     /// </summary>
     /// <returns>The options, ready for <see cref="ScriptChatClientFactory.Create(ScriptChatClientOptions, ILoggerFactory?)"/>.</returns>
     /// <exception cref="InvalidOperationException">No API key or model has been entered.</exception>
-    public ScriptChatClientOptions BuildClientOptions()
-    {
-        var apiKey = _apiKeyTextBox.Text.Trim();
-        if (apiKey.Length == 0)
-        {
-            throw new InvalidOperationException("No API key has been entered.");
-        }
-
-        var modelId = SelectedModelId;
-        if (modelId.Length == 0)
-        {
-            throw new InvalidOperationException("No model has been selected.");
-        }
-
-        return new ScriptChatClientOptions
-        {
-            Provider = SelectedProvider,
-            ApiKey = apiKey,
-            ModelId = modelId,
-        };
-    }
-
-    private void PopulateProviders()
-    {
-        _suppressProviderChange = true;
-        try
-        {
-            _providerComboBox.Items.Clear();
-            foreach (var provider in Enum.GetValues<ScriptChatProvider>())
-            {
-                _providerComboBox.Items.Add(provider);
-            }
-
-            _providerComboBox.SelectedItem = ScriptChatProvider.Claude;
-        }
-        finally
-        {
-            _suppressProviderChange = false;
-        }
-
-        PopulateModelsForSelectedProvider();
-    }
-
-    private void PopulateModelsForSelectedProvider()
-    {
-        var provider = SelectedProvider;
-        var modelIds = _fetchedModelIds.TryGetValue(provider, out var fetched)
-            ? fetched
-            : ScriptChatModels.ForProvider(provider);
-
-        ReplaceModelItems(modelIds);
-        _modelComboBox.Text = ScriptChatModels.DefaultForProvider(provider);
-    }
+    public ScriptChatClientOptions BuildClientOptions() => Controller.BuildClientOptions();
 
     /// <summary>
-    /// Replaces the built-in model list with the one the provider reports for the entered key,
-    /// once per provider for the life of the panel. Any failure leaves the built-in list in place.
+    /// Shows the provider and model already in effect, in place of anything entered. Set
+    /// <see cref="KeyStore"/> after calling this, so that only the key for this provider is read.
     /// </summary>
-    internal async Task RefreshModelsAsync()
+    /// <param name="preference">The provider and model in effect.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="preference"/> is <see langword="null"/>.</exception>
+    public void ShowApplied(ScriptChatProviderPreference preference) => Controller.ShowApplied(preference);
+
+    /// <summary>
+    /// Puts back the provider, model and key last applied. A host showing this panel in a
+    /// dialogue of its own calls this when the dialogue closes.
+    /// </summary>
+    public void DiscardChanges() => Controller.DiscardChanges();
+
+    private void OnControllerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        var provider = SelectedProvider;
-        var apiKey = _apiKeyTextBox.Text.Trim();
-        if (apiKey.Length == 0
-            || !ScriptChatModelCatalog.CanListModels(provider)
-            || _fetchedModelIds.ContainsKey(provider))
+        switch (e.PropertyName)
         {
-            return;
-        }
+            case nameof(ScriptChatSettingsController.SelectedProvider):
+                ShowControllerState(() => _providerComboBox.SelectedItem = Controller.SelectedProvider);
+                break;
 
-        _modelFetchCancellation?.Cancel();
-        var cancellation = new CancellationTokenSource();
-        _modelFetchCancellation = cancellation;
+            case nameof(ScriptChatSettingsController.ModelIds):
+                ShowControllerState(ShowModels);
+                break;
 
-        var stopwatch = Stopwatch.StartNew();
+            case nameof(ScriptChatSettingsController.ModelId) when _modelComboBox.Text != Controller.ModelId:
+                ShowControllerState(() => _modelComboBox.Text = Controller.ModelId);
+                break;
 
-        try
-        {
-            var models = await ModelListSource(provider, apiKey, cancellation.Token).ConfigureAwait(true);
-            _logger.ModelListFetched(provider, stopwatch.ElapsedMilliseconds, models.Count);
+            case nameof(ScriptChatSettingsController.ApiKey) when _apiKeyTextBox.Text != Controller.ApiKey:
+                _apiKeyTextBox.Text = Controller.ApiKey;
+                break;
 
-            if (models.Count == 0)
-            {
-                return;
-            }
+            case nameof(ScriptChatSettingsController.StatusText):
+                _statusLabel.Text = Controller.StatusText;
+                break;
 
-            var modelIds = models.Select(model => model.Id).ToArray();
-            _fetchedModelIds[provider] = modelIds;
-
-            if (!IsDisposed && SelectedProvider == provider)
-            {
-                var entered = _modelComboBox.Text;
-                ReplaceModelItems(modelIds);
-                _modelComboBox.Text = entered;
-            }
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            _logger.ModelListFetchFailed(ex, provider, stopwatch.ElapsedMilliseconds);
-
-            if (!IsDisposed && SelectedProvider == provider)
-            {
-                SetStatus($"Could not fetch the model list: {ex.Message}");
-            }
+            case nameof(ScriptChatSettingsController.IsBusy):
+                _applyButton.Enabled = !Controller.IsBusy;
+                _testButton.Enabled = !Controller.IsBusy;
+                _forgetKeyButton.Enabled = !Controller.IsBusy;
+                break;
         }
     }
 
-    private void ReplaceModelItems(IReadOnlyList<string> modelIds)
+    private void OnControllerConfigurationApplied(object? sender, ScriptChatConfigurationEventArgs e) =>
+        ConfigurationApplied?.Invoke(this, e);
+
+    private void OnProviderSelectedIndexChanged(object? sender, EventArgs e)
+    {
+        if (!_showingControllerState && _providerComboBox.SelectedItem is ScriptChatProvider provider)
+        {
+            Controller.SelectedProvider = provider;
+        }
+    }
+
+    private void OnModelTextChanged(object? sender, EventArgs e)
+    {
+        if (!_showingControllerState)
+        {
+            Controller.ModelId = _modelComboBox.Text;
+        }
+    }
+
+    private void OnApplyButtonClick(object? sender, EventArgs e) => Controller.Apply();
+
+    private async void OnTestButtonClick(object? sender, EventArgs e)
+    {
+        await Controller.TestConnectionAsync().ConfigureAwait(true);
+    }
+
+    private void OnForgetKeyButtonClick(object? sender, EventArgs e) => Controller.ForgetKey();
+
+    private void ShowModels()
     {
         _modelComboBox.BeginUpdate();
         try
         {
             _modelComboBox.Items.Clear();
-            foreach (var modelId in modelIds)
+            foreach (var modelId in Controller.ModelIds)
             {
                 _modelComboBox.Items.Add(modelId);
             }
@@ -233,178 +194,26 @@ public partial class ScriptChatSettingsPanel : UserControl
         {
             _modelComboBox.EndUpdate();
         }
+
+        // Clearing the items can take the text with them.
+        _modelComboBox.Text = Controller.ModelId;
+
+        // The combo box adopts the casing of a matching item, and what is applied must be what
+        // is on screen.
+        Controller.ModelId = _modelComboBox.Text;
     }
 
-    private void LoadStoredKeyForSelectedProvider()
+    private void ShowControllerState(Action show)
     {
-        if (_keyStore is null)
-        {
-            // The box is not tied to a provider, so a key left in it would be sent to the newly
-            // selected one by the next Test or model-list fetch.
-            _apiKeyTextBox.Clear();
-            return;
-        }
-
+        var alreadyShowing = _showingControllerState;
+        _showingControllerState = true;
         try
         {
-            _apiKeyTextBox.Text = _keyStore.Load(SelectedProvider) ?? string.Empty;
-        }
-        catch (Exception ex)
-        {
-            _logger.ApiKeyStoreFailed(ex, "read", SelectedProvider);
-            _apiKeyTextBox.Clear();
-            SetStatus("Could not read the stored key. Enter it again.");
-        }
-    }
-
-    private void OnProviderSelectedIndexChanged(object? sender, EventArgs e)
-    {
-        if (_suppressProviderChange)
-        {
-            return;
-        }
-
-        PopulateModelsForSelectedProvider();
-        LoadStoredKeyForSelectedProvider();
-        SetStatus(string.Empty);
-
-        _logger.ProviderSelectionChanged(SelectedProvider, SelectedModelId, HasApiKey);
-
-        _ = RefreshModelsAsync();
-    }
-
-    private void OnApplyButtonClick(object? sender, EventArgs e)
-    {
-        ScriptChatClientOptions options;
-        try
-        {
-            options = BuildClientOptions();
-        }
-        catch (InvalidOperationException ex)
-        {
-            _logger.ConfigurationIncomplete(ex.Message);
-            SetStatus(ex.Message);
-            return;
-        }
-
-        if (!TryPersistKey(options))
-        {
-            return;
-        }
-
-        SetStatus($"Applied {options.Provider} · {options.ModelId}.");
-        _logger.ConfigurationApplied(options.Provider, options.ModelId, options.ApiKey.Length);
-        ConfigurationApplied?.Invoke(this, new ScriptChatConfigurationEventArgs(options));
-
-        _ = RefreshModelsAsync();
-    }
-
-    private async void OnTestButtonClick(object? sender, EventArgs e)
-    {
-        ScriptChatClientOptions options;
-        try
-        {
-            options = BuildClientOptions();
-        }
-        catch (InvalidOperationException ex)
-        {
-            _logger.ConfigurationIncomplete(ex.Message);
-            SetStatus(ex.Message);
-            return;
-        }
-
-        SetButtonsEnabled(false);
-        SetStatus("Testing…");
-        _logger.ConnectionTestStarted(options.Provider, options.ModelId);
-
-        var stopwatch = Stopwatch.StartNew();
-
-        try
-        {
-            using var client = ScriptChatClientFactory.Create(options, _loggerFactory);
-
-            // Deliberately tiny: this is a credential and reachability check, not a warm-up.
-            var response = await client
-                .GetResponseAsync(
-                    [new ChatMessage(ChatRole.User, "Reply with the single word: ok")],
-                    new ChatOptions { MaxOutputTokens = 16 })
-                .ConfigureAwait(true);
-
-            SetStatus(string.IsNullOrWhiteSpace(response.Text)
-                ? "Connected, but the provider returned nothing."
-                : "Connection succeeded.");
-
-            _logger.ConnectionTestSucceeded(
-                stopwatch.ElapsedMilliseconds,
-                options.Provider,
-                response.Text?.Length ?? 0);
-
-            _ = RefreshModelsAsync();
-        }
-        catch (Exception ex)
-        {
-            // The provider's message can be surfaced: it describes the failure, and the key
-            // itself is never part of it. The log keeps the stack the status label cannot show.
-            _logger.ConnectionTestFailed(ex, stopwatch.ElapsedMilliseconds, options.Provider);
-            SetStatus($"Connection failed: {ex.Message}");
+            show();
         }
         finally
         {
-            SetButtonsEnabled(true);
+            _showingControllerState = alreadyShowing;
         }
-    }
-
-    private void OnForgetKeyButtonClick(object? sender, EventArgs e)
-    {
-        _apiKeyTextBox.Clear();
-
-        if (_keyStore is null)
-        {
-            SetStatus("Key cleared.");
-            return;
-        }
-
-        try
-        {
-            _keyStore.Clear(SelectedProvider);
-            SetStatus("Stored key removed.");
-        }
-        catch (Exception ex)
-        {
-            _logger.ApiKeyStoreFailed(ex, "remove", SelectedProvider);
-            SetStatus($"Could not remove the stored key: {ex.Message}");
-        }
-    }
-
-    private bool TryPersistKey(ScriptChatClientOptions options)
-    {
-        if (_keyStore is null)
-        {
-            return true;
-        }
-
-        try
-        {
-            _keyStore.Save(options.Provider, options.ApiKey);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _logger.ApiKeyStoreFailed(ex, "store", options.Provider);
-            SetStatus($"Could not store the key: {ex.Message}");
-            return false;
-        }
-    }
-
-    private void SetButtonsEnabled(bool enabled)
-    {
-        _applyButton.Enabled = enabled;
-        _testButton.Enabled = enabled;
-        _forgetKeyButton.Enabled = enabled;
-    }
-
-    private void SetStatus(string status)
-    {
-        _statusLabel.Text = status;
     }
 }

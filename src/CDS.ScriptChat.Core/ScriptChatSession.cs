@@ -150,9 +150,22 @@ public sealed class ScriptChatSession
     }
 
     /// <summary>
-    /// Gets the transcript as the panel renders it, oldest first.
+    /// Gets a snapshot of the transcript as the panel renders it, oldest first.
     /// </summary>
-    public IReadOnlyList<ChatTurn> Turns => _turns;
+    /// <remarks>
+    /// A snapshot because a reply is recorded on a thread-pool thread, which can happen while a
+    /// panel is rendering this conversation on the UI thread.
+    /// </remarks>
+    public IReadOnlyList<ChatTurn> Turns
+    {
+        get
+        {
+            lock (_turnsLock)
+            {
+                return [.. _turns];
+            }
+        }
+    }
 
     /// <summary>
     /// Gets the script as it stood when a turn was sent, so a proposed edit can be shown as a
@@ -164,9 +177,13 @@ public sealed class ScriptChatSession
     public string GetScriptBaseline(int turnIndex)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(turnIndex);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(turnIndex, _turnBaselines.Count);
 
-        return _turnBaselines[turnIndex];
+        lock (_turnsLock)
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(turnIndex, _turnBaselines.Count);
+
+            return _turnBaselines[turnIndex];
+        }
     }
 
     /// <summary>
@@ -219,7 +236,7 @@ public sealed class ScriptChatSession
             _logger.TurnStarted(turnIndex, userMessage.Length, currentScript.Length, _history.Count);
 
             _history.Add(new ChatMessage(ChatRole.User, userTurn));
-            AddTurn(new ChatTurn(ChatTurnRole.User, userMessage, null, null, EditDisposition.None), currentScript);
+            AddTurn(new ChatTurn { Role = ChatTurnRole.User, Text = userMessage }, currentScript);
 
             var chatOptions = new ChatOptions { Tools = _tools };
             var response = await _chatClient
@@ -248,13 +265,15 @@ public sealed class ScriptChatSession
             var hasProposal = proposal is not null || patchProposal is not null;
 
             AddTurn(
-                new ChatTurn(
-                    ChatTurnRole.Assistant,
-                    text,
-                    proposal?.ProposedCode,
-                    proposal?.Summary ?? patchProposal?.Summary,
-                    hasProposal ? EditDisposition.PendingReview : EditDisposition.None,
-                    patchProposal?.Hunks),
+                new ChatTurn
+                {
+                    Role = ChatTurnRole.Assistant,
+                    Text = text,
+                    ProposedCode = proposal?.ProposedCode,
+                    ProposedHunks = patchProposal?.Hunks,
+                    EditSummary = proposal?.Summary ?? patchProposal?.Summary,
+                    Disposition = hasProposal ? EditDisposition.PendingReview : EditDisposition.None,
+                },
                 currentScript,
                 proposalResultContent);
 
@@ -268,7 +287,13 @@ public sealed class ScriptChatSession
                 response.Usage?.InputTokenCount,
                 response.Usage?.OutputTokenCount);
 
-            return new AssistantTurnResult(text, proposal, [.. _symbolsLookedUp], patchProposal);
+            return new AssistantTurnResult
+            {
+                Text = text,
+                Proposal = proposal,
+                PatchProposal = patchProposal,
+                SymbolsLookedUp = [.. _symbolsLookedUp],
+            };
         }
         catch (OperationCanceledException)
         {

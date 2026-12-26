@@ -1,11 +1,14 @@
 <Project>
 
   <!-- NuGet audit: high/critical advisories break the build in CI only, so a
-       new advisory published mid-session never blocks local work. -->
+       new advisory published mid-session never blocks local work. The exemptions
+       are needed because TreatWarningsAsErrors would otherwise include them all. -->
   <PropertyGroup>
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
     <WarningsAsErrors Condition="'$(CI)' == 'true'">$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902</WarningsNotAsErrors>
+    <WarningsNotAsErrors Condition="'$(CI)' != 'true'">$(WarningsNotAsErrors);NU1903;NU1904</WarningsNotAsErrors>
   </PropertyGroup>
 
 	<PropertyGroup>
@@ -23,7 +26,8 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<LangVersion>latest</LangVersion>
-		<TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+		<TreatWarningsAsErrors Condition="'$(Configuration)' == 'Release'">true</TreatWarningsAsErrors>
+		<Deterministic>true</Deterministic>
 	</PropertyGroup>
 
 	<PropertyGroup>
@@ -48,15 +52,20 @@
 		     height-based prerelease (0.1.0-alpha.0.N), so every commit produces a
 		     distinct version — which is what stops a local feed consumer picking
 		     up a stale package from the global NuGet cache. -->
-		<MinVerTagPrefix>V</MinVerTagPrefix>
-		<MinVerMinimumMajorMinor>1.0</MinVerMinimumMajorMinor>
+		<MinVerTagPrefix>v</MinVerTagPrefix>
+		<MinVerMinimumMajorMinor>2.0</MinVerMinimumMajorMinor>
 	</PropertyGroup>
 
-	<ItemGroup>
-		<PackageReference Include="MinVer" Version="8.0.0">
-			<PrivateAssets>all</PrivateAssets>
-			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-		</PackageReference>
-	</ItemGroup>
+	<PropertyGroup>
+		<!-- The CDS.* standard for WinForms; projects without WinForms ignore both. -->
+		<ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+		<ForceDesignerDpiUnaware>true</ForceDesignerDpiUnaware>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<!-- Lets the WinForms projects compile on macOS and Linux, so a change to Core that breaks
+		     them shows up there too. They still only run on Windows. -->
+		<EnableWindowsTargeting>true</EnableWindowsTargeting>
+	</PropertyGroup>
 
 </Project>

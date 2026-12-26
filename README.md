@@ -79,8 +79,8 @@ ever leans on WinForms:
 
 | Package | What it is |
 |---|---|
-| [`CDS.ScriptChat.Core`](src/CDS.ScriptChat.Core/readme.md) | The provider-agnostic conversation engine, plus Roslyn-backed symbol lookup so the assistant answers from your real API. Built on `Microsoft.Extensions.AI.IChatClient`; no WinForms. |
-| [`CDS.ScriptChat.WinForms`](src/CDS.ScriptChat.WinForms/readme.md) | The ready-made WinForms UI: chat panel, settings panel, DPAPI key store. |
+| [`CDS.ScriptChat.Core`](src/CDS.ScriptChat.Core/readme.md) | The provider-agnostic conversation engine, the panel behaviour every UI shares, key storage, and Roslyn-backed symbol lookup so the assistant answers from your real API. Built on `Microsoft.Extensions.AI.IChatClient`; no WinForms. |
+| [`CDS.ScriptChat.WinForms`](src/CDS.ScriptChat.WinForms/readme.md) | The ready-made WinForms UI: chat panel, settings panel and dialogue. |
 
 Each package's own readme (linked above) is what nuget.org shows — kept short
 and focused on that one package. This document is the wider picture: what the
@@ -245,11 +245,12 @@ but would rather not write the adapter.
 │  CDS.ScriptChat.WinForms   │  ScriptChatHostPanel (AddScript, UseStoredKey)
 │                            │  ScriptChatPanel (transcript, diff/accept UI)
 │                            │  ScriptChatSettingsPanel (BYOK onboarding)
-│                            │  DpapiApiKeyStore
 └──┬─────────────────────────┘
    │
 ┌──▼─────────────────────────┐
-│  CDS.ScriptChat.Core       │  ScriptChatSession (conversation, tool calls)
+│  CDS.ScriptChat.Core       │  ScriptChatController and friends (panel behaviour)
+│                            │  ScriptChatSession (conversation, tool calls)
+│                            │  DpapiApiKeyStore
 │                            │  ScriptChatClientFactory (Claude / OpenAI)
 │                            │  HostApiIndex + RoslynSymbolResolver
 │                            │  MetadataCompilation (lookup_symbol)
@@ -311,12 +312,28 @@ last round of API fixes.
 | Streaming responses | A turn arrives complete, not token by token. |
 | Per-hunk accept/reject | A patch is accepted or rejected whole. |
 | Image/multi-modal input | Text only. |
-| Non-WinForms UI | Core has no WinForms dependency, but no WPF/Avalonia panel exists. |
+| Non-WinForms UI | An Avalonia panel is next. Until then, Core has everything but the drawing: put your own view over its controllers. |
 
 The scope is deliberately **C# script chat and nothing else**. General in-app
 assistants, settings mutation, and MCP transports were each considered and
 parked with the reasoning written down — see D21 in
 [`cds.scriptchat.design.md`](cds.scriptchat.design.md) if you want to argue with it.
+
+## Upgrading from 1.x
+
+An app that only uses the panels normally needs no code changes beyond adding
+`using CDS.ScriptChat.Core;` where it is missing.
+
+- **Moved to `CDS.ScriptChat.Core`:** `IApiKeyStore`, `DpapiApiKeyStore`,
+  `ScriptChatProviderPreference`, `ScriptChatConfigurationEventArgs` and
+  `ScriptEditAcceptedEventArgs`. Users' stored keys still load.
+- **`ChatTurn` and `AssistantTurnResult`** are created with property
+  initialisers instead of constructor arguments.
+- **`ScriptChatSession.Turns`** is a snapshot. Read it again after a turn rather
+  than keeping the list.
+- **Logging:** event IDs are unchanged, but messages from the panels now have
+  categories under `CDS.ScriptChat.Core` instead of `CDS.ScriptChat.WinForms`.
+  Update any filter that names a category.
 
 ## Building from source
 
@@ -331,6 +348,9 @@ as executables rather than via `dotnet test`:
 dotnet run --project tests/CDS.ScriptChat.Core.Tests
 dotnet run --project tests/CDS.ScriptChat.WinForms.Tests
 ```
+
+On macOS and Linux everything compiles, but only the Core tests run. The WinForms
+tests, and `tests/CDS.ScriptChat.WinForms.UITests`, need Windows.
 
 To try the panel from another app on this machine before it's on NuGet.org,
 `pack-local.ps1` packs both projects to a local feed.

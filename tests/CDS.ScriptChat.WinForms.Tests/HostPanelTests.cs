@@ -154,6 +154,32 @@ public sealed class HostPanelTests
         FindChatPanel(panel).ReadyStatus.Should().BeNull("a provider that is no longer live must not linger");
     }
 
+    [TestMethod]
+    [DataRow(Keys.Escape)]
+    [DataRow(Keys.Enter)]
+    public void PickingATargetWithTheListOpen_KeepsTheSelectorAndTheConversationInStep(Keys closeWith)
+    {
+        // Real key messages: the fault this guards against only shows while the list is open.
+        using var form = new Form { ShowInTaskbar = false, Opacity = 0 };
+        var panel = new ScriptChatHostPanel { Dock = DockStyle.Fill };
+        form.Controls.Add(panel);
+        panel.SetTargets(MakeTarget("A"), MakeTarget("B"), MakeTarget("C"));
+        form.Show();
+        var selector = FindSelector(panel);
+        const int WM_KEYDOWN = 0x0100;
+
+        selector.DroppedDown = true;
+        SendMessage(selector.Handle, WM_KEYDOWN, (nint)Keys.Down, 0);
+        SendMessage(selector.Handle, WM_KEYDOWN, (nint)closeWith, 0);
+
+        selector.DroppedDown.Should().BeFalse();
+        selector.Text.Should().Be("B");
+        FindChatPanel(panel).ScriptTextProvider!().Should().Be("// B", "Accept writes to the script the selector names");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern nint SendMessage(nint window, int message, nint wParam, nint lParam);
+
     private static Label FindStatus(ScriptChatHostPanel panel) =>
         panel.Controls.Find("_statusLabel", searchAllChildren: true).OfType<Label>().Single();
 

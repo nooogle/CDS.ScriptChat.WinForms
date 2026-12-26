@@ -13,11 +13,11 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="MSTest" Version="4.5.3" />
-		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
-		<PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="2.5.3" />
-		<PackageReference Include="AwesomeAssertions" Version="9.6.0" />
-		<PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.16" />
+		<PackageReference Include="MSTest" />
+		<PackageReference Include="Microsoft.NET.Test.Sdk" />
+		<PackageReference Include="Microsoft.Testing.Extensions.TrxReport" />
+		<PackageReference Include="AwesomeAssertions" />
+		<PackageReference Include="Microsoft.Extensions.Logging" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -31,6 +31,8 @@
 		<!-- Shared with the Core tests rather than duplicated, so the scripted chat client
 		     stays in one place. -->
 		<Compile Include="..\CDS.ScriptChat.Core.Tests\FakeChatClient.cs" Link="FakeChatClient.cs" />
+		<Compile Include="..\CDS.ScriptChat.Core.Tests\HeldChatClient.cs" Link="HeldChatClient.cs" />
+		<Compile Include="..\CDS.ScriptChat.Core.Tests\FakeApiKeyStore.cs" Link="FakeApiKeyStore.cs" />
 		<!-- The same host-shaped API fixtures the Core tests use, so AddScript is exercised
 		     against a realistic globals type rather than a second set of stand-ins. -->
 		<Compile Include="..\CDS.ScriptChat.Core.Tests\SampleScriptTypes.cs" Link="SampleScriptTypes.cs" />

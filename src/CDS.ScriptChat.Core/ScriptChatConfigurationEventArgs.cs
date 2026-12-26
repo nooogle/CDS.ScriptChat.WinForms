@@ -1,6 +1,4 @@
-using CDS.ScriptChat.Core;
-
-namespace CDS.ScriptChat.WinForms;
+namespace CDS.ScriptChat.Core;
 
 /// <summary>
 /// Carries a provider configuration the user has applied.

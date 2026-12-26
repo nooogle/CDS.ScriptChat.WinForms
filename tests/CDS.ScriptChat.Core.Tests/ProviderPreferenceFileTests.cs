@@ -1,11 +1,9 @@
 using AwesomeAssertions;
 
-using CDS.ScriptChat.Core;
-
-namespace CDS.ScriptChat.WinForms.Tests;
+namespace CDS.ScriptChat.Core.Tests;
 
 /// <summary>
-/// Covers the default place <see cref="ScriptChatHostPanel.UseStoredKey(string)"/> remembers the
+/// Covers the default place <see cref="ScriptChatHostController.UseStoredKey(IApiKeyStore, string)"/> remembers the
 /// chosen provider and model, for a host with no settings file of its own.
 /// </summary>
 /// <remarks>

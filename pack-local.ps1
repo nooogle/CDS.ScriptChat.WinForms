@@ -4,7 +4,7 @@
     NuGet feed folder for consumption by host apps.
 
 .DESCRIPTION
-    Versions come from MinVer. On a tagged commit that is the tag itself (V1.0.0
+    Versions come from MinVer. On a tagged commit that is the tag itself (v1.0.0
     -> 1.0.0); on any commit after it, a height-based prerelease such as
     1.0.1-alpha.0.7, which changes with every commit — so a consuming app never
     picks up a stale copy from the global NuGet cache.

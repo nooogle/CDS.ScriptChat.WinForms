@@ -1,4 +1,4 @@
-namespace CDS.ScriptChat.WinForms;
+namespace CDS.ScriptChat.Core;
 
 /// <summary>
 /// Reports an edit the user accepted and the panel has already handed to the host's script

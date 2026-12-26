@@ -24,8 +24,8 @@ _chatPanel.UseStoredKey("MyApp");    // key store, settings dialogue, and restor
 - `ScriptChatSettingsPanel` / `ScriptChatSettingsForm` — provider, model and API
   key configuration, as a panel or a ready-made dialogue. `UseStoredKey` wires
   these up for you.
-- `DpapiApiKeyStore` — per-user API key storage via Windows DPAPI. Swap in your
-  own via `IApiKeyStore`.
+- Per-user API key storage via Windows DPAPI (`DpapiApiKeyStore`, in Core). Swap
+  in your own via `IApiKeyStore`.
 
 > Set `<GenerateDocumentationFile>true</GenerateDocumentationFile>` in your app,
 > or `lookup_symbol` returns correct signatures with no documentation.
@@ -38,7 +38,7 @@ awaiting a decision at a time.
 logged or transmitted anywhere except the provider SDK call itself.
 
 Builds on **CDS.ScriptChat.Core**, which holds the provider-agnostic
-conversation engine.
+conversation engine and the behaviour behind these panels.
 
 MIT licensed.
 

@@ -21,20 +21,27 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Anthropic" Version="13.23.0" />
+		<PackageReference Include="Anthropic" />
 		<!-- D22. CSharp rather than Common: MetadataCompilation needs CSharpCompilation.Create,
 		     and Common comes in transitively for the resolver. Version matches the one the
 		     consuming scripting hosts already load, so no diamond is introduced. -->
-		<PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
-		<PackageReference Include="Microsoft.Extensions.AI" Version="10.11.1" />
-		<PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.1" />
-		<PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
+		<PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+		<PackageReference Include="Microsoft.Extensions.AI" />
+		<PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
+		<PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+		<!-- DPAPI for DpapiApiKeyStore. In-box only for net10.0-windows, and Core targets plain
+		     net10.0 so that every UI package can share the store. -->
+		<PackageReference Include="System.Security.Cryptography.ProtectedData" />
 	</ItemGroup>
 
 	<ItemGroup>
 		<!-- ScriptChatModelCatalog's fake-transport overload, so the model-list wire format is
 		     tested without a public HttpMessageHandler parameter. -->
 		<InternalsVisibleTo Include="CDS.ScriptChat.Core.Tests" />
+		<!-- Tests only, so that a settings panel under test never reaches a real provider. The
+		     WinForms package itself uses nothing internal: two packages can be installed at
+		     different versions, and internals may change between them. -->
+		<InternalsVisibleTo Include="CDS.ScriptChat.WinForms.Tests" />
 	</ItemGroup>
 
 </Project>

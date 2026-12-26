@@ -1,5 +1,7 @@
 using System.ComponentModel;
 
+using CDS.ScriptChat.Core;
+
 using Microsoft.Extensions.Logging;
 
 namespace CDS.ScriptChat.WinForms;
@@ -15,10 +17,8 @@ namespace CDS.ScriptChat.WinForms;
 /// never reaches the panel's own log.
 /// </para>
 /// <para>
-/// A host typically keeps one instance for the lifetime of the session rather than creating one
-/// per use, since the panel exposes no way to preselect a provider or model: a fresh instance
-/// would always open on the panel's defaults, so applying it would silently switch a user who had
-/// chosen something else.
+/// Call <see cref="ShowApplied"/> before showing it. Otherwise a new instance opens on the
+/// panel's defaults, and applying it would silently switch a user who had chosen something else.
 /// </para>
 /// </remarks>
 public partial class ScriptChatSettingsForm : Form
@@ -60,5 +60,23 @@ public partial class ScriptChatSettingsForm : Form
     {
         get => _settingsPanel.LoggerFactory;
         set => _settingsPanel.LoggerFactory = value;
+    }
+
+    /// <summary>
+    /// Shows the provider and model already in effect, in place of anything entered. Set
+    /// <see cref="KeyStore"/> after calling this, so that only the key for this provider is read.
+    /// </summary>
+    /// <param name="preference">The provider and model in effect.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="preference"/> is <see langword="null"/>.</exception>
+    public void ShowApplied(ScriptChatProviderPreference preference) => _settingsPanel.ShowApplied(preference);
+
+    /// <inheritdoc/>
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        base.OnFormClosed(e);
+
+        // A form shown with ShowDialog() is only hidden by closing it, so anything typed but not
+        // applied, a key included, would still be there the next time it opened.
+        _settingsPanel.DiscardChanges();
     }
 }

@@ -132,17 +132,15 @@ public sealed class ScriptChatSettingsPanelTests
     {
         var store = new InMemoryApiKeyStore();
         store.Save(ScriptChatProvider.Claude, "claude-key");
-        using var panel = new ScriptChatSettingsPanel
-        {
-            ModelListSource = (_, _, _) => Task.FromResult<IReadOnlyList<ScriptChatModelInfo>>(
+        using var panel = CreatePanel(
+            (_, _, _) => Task.FromResult<IReadOnlyList<ScriptChatModelInfo>>(
             [
                 new("claude-newest", null, new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero)),
                 new("claude-older", null, new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)),
             ]),
-            KeyStore = store,
-        };
+            store);
 
-        await panel.RefreshModelsAsync();
+        await panel.Controller.RefreshModelsAsync();
 
         ModelItems(panel).Should().Equal("claude-newest", "claude-older");
         panel.SelectedModelId.Should().Be(ScriptChatModels.ClaudeDefault);
@@ -153,14 +151,12 @@ public sealed class ScriptChatSettingsPanelTests
     {
         var store = new InMemoryApiKeyStore();
         store.Save(ScriptChatProvider.Claude, "claude-key");
-        using var panel = new ScriptChatSettingsPanel
-        {
-            ModelListSource = (_, _, _) => Task.FromException<IReadOnlyList<ScriptChatModelInfo>>(
+        using var panel = CreatePanel(
+            (_, _, _) => Task.FromException<IReadOnlyList<ScriptChatModelInfo>>(
                 new HttpRequestException("401 Unauthorized")),
-            KeyStore = store,
-        };
+            store);
 
-        await panel.RefreshModelsAsync();
+        await panel.Controller.RefreshModelsAsync();
 
         ModelItems(panel).Should().Equal(ScriptChatModels.ForProvider(ScriptChatProvider.Claude));
         StatusText(panel).Should().Contain("Could not fetch the model list");
@@ -170,16 +166,14 @@ public sealed class ScriptChatSettingsPanelTests
     public async Task RefreshModels_NoKey_NeverAsksTheProvider()
     {
         var asked = false;
-        using var panel = new ScriptChatSettingsPanel
-        {
-            ModelListSource = (_, _, _) =>
+        using var panel = CreatePanel(
+            (_, _, _) =>
             {
                 asked = true;
                 return Task.FromResult<IReadOnlyList<ScriptChatModelInfo>>([]);
-            },
-        };
+            });
 
-        await panel.RefreshModelsAsync();
+        await panel.Controller.RefreshModelsAsync();
 
         asked.Should().BeFalse();
     }
@@ -190,18 +184,16 @@ public sealed class ScriptChatSettingsPanelTests
         var store = new InMemoryApiKeyStore();
         store.Save(ScriptChatProvider.Grok, "grok-key");
         var asked = false;
-        using var panel = new ScriptChatSettingsPanel
-        {
-            ModelListSource = (_, _, _) =>
+        using var panel = CreatePanel(
+            (_, _, _) =>
             {
                 asked = true;
                 return Task.FromResult<IReadOnlyList<ScriptChatModelInfo>>([]);
             },
-            KeyStore = store,
-        };
+            store);
         SelectProvider(panel, ScriptChatProvider.Grok);
 
-        await panel.RefreshModelsAsync();
+        await panel.Controller.RefreshModelsAsync();
 
         asked.Should().BeFalse();
     }
@@ -210,20 +202,90 @@ public sealed class ScriptChatSettingsPanelTests
     public void SelectedProvider_ChangedWithNoKeyStore_ClearsTheKeyAndNeverSendsItToTheNewProvider()
     {
         var askedWith = new List<ScriptChatProvider>();
-        using var panel = new ScriptChatSettingsPanel
-        {
-            ModelListSource = (provider, _, _) =>
+        using var panel = CreatePanel(
+            (provider, _, _) =>
             {
                 askedWith.Add(provider);
                 return Task.FromResult<IReadOnlyList<ScriptChatModelInfo>>([]);
-            },
-        };
+            });
         SetApiKey(panel, "sk-ant-typed-in");
 
         SelectProvider(panel, ScriptChatProvider.OpenAI);
 
         panel.HasApiKey.Should().BeFalse();
         askedWith.Should().NotContain(ScriptChatProvider.OpenAI);
+    }
+
+    [TestMethod]
+    public void ModelPickedFromTheList_IsTheOneApplied()
+    {
+        // Driven by a real key message, because setting SelectedIndex takes a different route
+        // through the control than a user does.
+        using var form = new Form { ShowInTaskbar = false, Opacity = 0 };
+        var panel = new ScriptChatSettingsPanel { Dock = DockStyle.Fill };
+        form.Controls.Add(panel);
+        form.Show();
+        var combo = panel.Controls.Find("_modelComboBox", searchAllChildren: true).OfType<ComboBox>().Single();
+        const int WM_KEYDOWN = 0x0100;
+
+        SendMessage(GetWindow(combo.Handle, 5), WM_KEYDOWN, (nint)Keys.Down, 0);
+
+        combo.SelectedIndex.Should().BeGreaterThan(0, "the Down key should have moved the selection");
+        panel.SelectedModelId.Should().Be((string)combo.Items[combo.SelectedIndex]!);
+    }
+
+    [TestMethod]
+    public void ModelTypedIn_SurvivesTheListBeingRefreshed()
+    {
+        using var panel = new ScriptChatSettingsPanel();
+        var combo = panel.Controls.Find("_modelComboBox", searchAllChildren: true).OfType<ComboBox>().Single();
+        combo.CreateControl();
+        combo.Text = "my-own-model";
+
+        panel.Controller.ModelListSource = (_, _, _) =>
+            Task.FromResult<IReadOnlyList<ScriptChatModelInfo>>([new("claude-newest", null, default)]);
+        SetApiKey(panel, "a-key");
+        panel.Controller.RefreshModelsAsync().GetAwaiter().GetResult();
+
+        ModelItems(panel).Should().Equal("claude-newest");
+        combo.Text.Should().Be("my-own-model");
+        panel.SelectedModelId.Should().Be("my-own-model");
+    }
+
+    [TestMethod]
+    public async Task ModelTypedInAnotherCase_IsAppliedAsTheBoxShowsIt()
+    {
+        using var form = new Form { ShowInTaskbar = false, Opacity = 0 };
+        var panel = new ScriptChatSettingsPanel { Dock = DockStyle.Fill };
+        form.Controls.Add(panel);
+        form.Show();
+        var combo = panel.Controls.Find("_modelComboBox", searchAllChildren: true).OfType<ComboBox>().Single();
+        combo.Text = "CLAUDE-NEWEST";
+        panel.Controller.ModelListSource = (_, _, _) =>
+            Task.FromResult<IReadOnlyList<ScriptChatModelInfo>>([new("claude-newest", null, default)]);
+        SetApiKey(panel, "a-key");
+
+        await panel.Controller.RefreshModelsAsync();
+
+        // The combo box adopts the casing of a matching item by itself.
+        combo.Text.Should().Be("claude-newest");
+        panel.BuildClientOptions().ModelId.Should().Be("claude-newest");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern nint SendMessage(nint window, int message, nint wParam, nint lParam);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern nint GetWindow(nint window, uint command);
+
+    private static ScriptChatSettingsPanel CreatePanel(
+        Func<ScriptChatProvider, string, CancellationToken, Task<IReadOnlyList<ScriptChatModelInfo>>> modelListSource,
+        IApiKeyStore? store = null)
+    {
+        var panel = new ScriptChatSettingsPanel();
+        panel.Controller.ModelListSource = modelListSource;
+        panel.KeyStore = store;
+        return panel;
     }
 
     private static IEnumerable<string> ModelItems(ScriptChatSettingsPanel panel) =>

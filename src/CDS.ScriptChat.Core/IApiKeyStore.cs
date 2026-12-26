@@ -1,6 +1,4 @@
-using CDS.ScriptChat.Core;
-
-namespace CDS.ScriptChat.WinForms;
+namespace CDS.ScriptChat.Core;
 
 /// <summary>
 /// Stores the user's own API keys between sessions. Bring-your-own-key only: a key belongs to
@@ -14,6 +12,12 @@ public interface IApiKeyStore
     /// </summary>
     /// <param name="provider">The provider whose key to load.</param>
     /// <returns>The key, or <see langword="null"/> when none is stored.</returns>
+    /// <exception cref="IOException">The store could not be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">The store refused access.</exception>
+    /// <exception cref="System.Security.Cryptography.CryptographicException">
+    /// The key could not be decrypted, and the user should be told so. Throw one of these three for
+    /// a key that exists but cannot be read; they are shown as such rather than as a missing key.
+    /// </exception>
     string? Load(ScriptChatProvider provider);
 
     /// <summary>

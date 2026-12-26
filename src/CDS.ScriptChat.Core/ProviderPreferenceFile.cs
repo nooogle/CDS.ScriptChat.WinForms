@@ -1,6 +1,4 @@
-using CDS.ScriptChat.Core;
-
-namespace CDS.ScriptChat.WinForms;
+namespace CDS.ScriptChat.Core;
 
 /// <summary>
 /// Remembers the chosen provider and model in a small text file beside the encrypted key store,
@@ -9,7 +7,7 @@ namespace CDS.ScriptChat.WinForms;
 /// <remarks>
 /// <para>
 /// A host that already persists its own settings passes its own load/save pair to
-/// <see cref="ScriptChatHostPanel.UseStoredKey(string, Func{ScriptChatProviderPreference?}, Action{ScriptChatProviderPreference})"/>
+/// <see cref="ScriptChatHostController.UseStoredKey(IApiKeyStore, Func{ScriptChatProviderPreference?}, Action{ScriptChatProviderPreference})"/>
 /// instead, and this is not used.
 /// </para>
 /// <para>
