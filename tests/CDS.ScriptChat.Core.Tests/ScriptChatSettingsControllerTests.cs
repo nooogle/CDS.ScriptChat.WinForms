@@ -100,6 +100,76 @@ public sealed class ScriptChatSettingsControllerTests
     }
 
     [TestMethod]
+    public void DiscardChanges_NothingAppliedYet_PutsBackTheStartingValues()
+    {
+        var controller = CreateController(new FakeApiKeyStore { [ScriptChatProvider.Claude] = "stored" });
+        controller.SelectedProvider = ScriptChatProvider.OpenAI;
+        controller.ModelId = "typed-model";
+        controller.ApiKey = "typed-key";
+
+        controller.DiscardChanges();
+
+        controller.SelectedProvider.Should().Be(ScriptChatProvider.Claude);
+        controller.ModelIds.Should().Equal(ScriptChatModels.ForProvider(ScriptChatProvider.Claude));
+        controller.ModelId.Should().Be(ScriptChatModels.ClaudeDefault);
+        controller.ApiKey.Should().Be("stored");
+        controller.StatusText.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void DiscardChanges_AfterApply_PutsBackWhatWasApplied(bool withStore)
+    {
+        var controller = CreateController(withStore ? new FakeApiKeyStore() : null);
+        controller.SelectedProvider = ScriptChatProvider.OpenAI;
+        controller.ModelId = "applied-model";
+        controller.ApiKey = "applied-key";
+        controller.Apply();
+        controller.SelectedProvider = ScriptChatProvider.Claude;
+        controller.ModelId = "typed-model";
+        controller.ApiKey = "typed-key";
+
+        controller.DiscardChanges();
+
+        controller.SelectedProvider.Should().Be(ScriptChatProvider.OpenAI);
+        controller.ModelId.Should().Be("applied-model");
+        controller.ApiKey.Should().Be("applied-key");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void DiscardChanges_AfterTheKeyWasForgotten_DoesNotBringItBack(bool withStore)
+    {
+        var controller = CreateController(withStore ? new FakeApiKeyStore() : null);
+        controller.ApiKey = "applied-key";
+        controller.Apply();
+        controller.ForgetKey();
+
+        controller.DiscardChanges();
+
+        controller.HasApiKey.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public async Task DiscardChanges_DuringAConnectionTest_AbandonsItWithoutReportingAResult()
+    {
+        var client = new HeldChatClient();
+        var controller = CreateController();
+        controller.ClientFactory = (_, _) => client;
+        controller.ApiKey = "typed-key";
+        var test = controller.TestConnectionAsync();
+
+        controller.DiscardChanges();
+        client.Release(new ChatResponse(new ChatMessage(ChatRole.Assistant, "ok")));
+        await test;
+
+        controller.StatusText.Should().BeEmpty();
+        controller.IsBusy.Should().BeFalse();
+    }
+
+    [TestMethod]
     public void KeyStore_ReadFails_SaysSoAndLeavesTheKeyBlank()
     {
         var controller = CreateController(new FakeApiKeyStore { LoadThrows = new IOException("locked") });

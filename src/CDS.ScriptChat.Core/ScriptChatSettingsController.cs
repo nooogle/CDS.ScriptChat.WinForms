@@ -32,18 +32,24 @@ public sealed class ScriptChatSettingsController : INotifyPropertyChanged
     private ILoggerFactory? _loggerFactory;
     private ILogger _logger = NullLogger.Instance;
     private CancellationTokenSource? _modelFetchCancellation;
+    private CancellationTokenSource? _connectionTestCancellation;
     private ScriptChatProvider _selectedProvider = ScriptChatProvider.Claude;
     private IReadOnlyList<string> _modelIds;
     private string _modelId;
     private string _apiKey = string.Empty;
     private string _statusText = string.Empty;
     private bool _isBusy;
+    private ScriptChatProvider _appliedProvider;
+    private string _appliedModelId;
+    private string _appliedApiKey = string.Empty;
 
     /// <summary>Initialises a new instance of the <see cref="ScriptChatSettingsController"/> class.</summary>
     public ScriptChatSettingsController()
     {
         _modelIds = ScriptChatModels.ForProvider(_selectedProvider);
         _modelId = ScriptChatModels.DefaultForProvider(_selectedProvider);
+        _appliedProvider = _selectedProvider;
+        _appliedModelId = _modelId;
     }
 
     /// <inheritdoc />
@@ -104,13 +110,7 @@ public sealed class ScriptChatSettingsController : INotifyPropertyChanged
                 return;
             }
 
-            _selectedProvider = value;
-            OnPropertyChanged(nameof(SelectedProvider));
-
-            ModelIds = _fetchedModelIds.TryGetValue(value, out var fetched)
-                ? fetched
-                : ScriptChatModels.ForProvider(value);
-            ModelId = ScriptChatModels.DefaultForProvider(value);
+            ShowProvider(value, ScriptChatModels.DefaultForProvider(value));
             LoadStoredKey();
             StatusText = string.Empty;
 
@@ -228,9 +228,44 @@ public sealed class ScriptChatSettingsController : INotifyPropertyChanged
             return;
         }
 
+        _appliedProvider = options.Provider;
+        _appliedModelId = options.ModelId;
+        _appliedApiKey = _keyStore is null ? options.ApiKey : string.Empty;
+
         StatusText = $"Applied {options.Provider} · {options.ModelId}.";
         _logger.ConfigurationApplied(options.Provider, options.ModelId, options.ApiKey.Length);
         ConfigurationApplied?.Invoke(this, new ScriptChatConfigurationEventArgs(options));
+
+        _ = RefreshModelsAsync();
+    }
+
+    /// <summary>
+    /// Puts back the provider, model and key last applied, or the starting ones if nothing has
+    /// been, and abandons any connection test still running. Call it when the user leaves the
+    /// settings, so that what they did not apply is not there when they come back.
+    /// </summary>
+    /// <remarks>A key removed with <see cref="ForgetKey"/> stays removed.</remarks>
+    public void DiscardChanges()
+    {
+        _connectionTestCancellation?.Cancel();
+        _modelFetchCancellation?.Cancel();
+
+        if (_selectedProvider != _appliedProvider)
+        {
+            ShowProvider(_appliedProvider, _appliedModelId);
+        }
+
+        ModelId = _appliedModelId;
+        StatusText = string.Empty;
+
+        if (_keyStore is null)
+        {
+            ApiKey = _appliedApiKey;
+        }
+        else
+        {
+            LoadStoredKey();
+        }
 
         _ = RefreshModelsAsync();
     }
@@ -251,6 +286,9 @@ public sealed class ScriptChatSettingsController : INotifyPropertyChanged
         StatusText = "Testing…";
         _logger.ConnectionTestStarted(options.Provider, options.ModelId);
 
+        using var cancellation = new CancellationTokenSource();
+        _connectionTestCancellation = cancellation;
+
         var stopwatch = Stopwatch.StartNew();
 
         try
@@ -261,8 +299,12 @@ public sealed class ScriptChatSettingsController : INotifyPropertyChanged
             var response = await client
                 .GetResponseAsync(
                     [new ChatMessage(ChatRole.User, "Reply with the single word: ok")],
-                    new ChatOptions { MaxOutputTokens = 16 })
+                    new ChatOptions { MaxOutputTokens = 16 },
+                    cancellation.Token)
                 .ConfigureAwait(true);
+
+            // A client may answer regardless, and the answer is about settings no longer shown.
+            cancellation.Token.ThrowIfCancellationRequested();
 
             StatusText = string.IsNullOrWhiteSpace(response.Text)
                 ? "Connected, but the provider returned nothing."
@@ -275,6 +317,9 @@ public sealed class ScriptChatSettingsController : INotifyPropertyChanged
 
             _ = RefreshModelsAsync();
         }
+        catch (Exception) when (cancellation.IsCancellationRequested)
+        {
+        }
         catch (Exception ex)
         {
             // The provider's message can be surfaced: it describes the failure, and the key
@@ -284,6 +329,7 @@ public sealed class ScriptChatSettingsController : INotifyPropertyChanged
         }
         finally
         {
+            _connectionTestCancellation = null;
             IsBusy = false;
         }
     }
@@ -292,6 +338,7 @@ public sealed class ScriptChatSettingsController : INotifyPropertyChanged
     public void ForgetKey()
     {
         ApiKey = string.Empty;
+        _appliedApiKey = string.Empty;
 
         if (_keyStore is null)
         {
@@ -363,6 +410,17 @@ public sealed class ScriptChatSettingsController : INotifyPropertyChanged
                 StatusText = $"Could not fetch the model list: {ex.Message}";
             }
         }
+    }
+
+    private void ShowProvider(ScriptChatProvider provider, string modelId)
+    {
+        _selectedProvider = provider;
+        OnPropertyChanged(nameof(SelectedProvider));
+
+        ModelIds = _fetchedModelIds.TryGetValue(provider, out var fetched)
+            ? fetched
+            : ScriptChatModels.ForProvider(provider);
+        ModelId = modelId;
     }
 
     private void LoadStoredKey()

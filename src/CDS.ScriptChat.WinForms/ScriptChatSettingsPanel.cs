@@ -105,6 +105,12 @@ public partial class ScriptChatSettingsPanel : UserControl
     /// <exception cref="InvalidOperationException">No API key or model has been entered.</exception>
     public ScriptChatClientOptions BuildClientOptions() => Controller.BuildClientOptions();
 
+    /// <summary>
+    /// Puts back the provider, model and key last applied. A host showing this panel in a
+    /// dialogue of its own calls this when the dialogue closes.
+    /// </summary>
+    public void DiscardChanges() => Controller.DiscardChanges();
+
     private void OnControllerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         switch (e.PropertyName)

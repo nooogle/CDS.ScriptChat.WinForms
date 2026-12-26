@@ -63,4 +63,14 @@ public partial class ScriptChatSettingsForm : Form
         get => _settingsPanel.LoggerFactory;
         set => _settingsPanel.LoggerFactory = value;
     }
+
+    /// <inheritdoc/>
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        base.OnFormClosed(e);
+
+        // A form shown with ShowDialog() is only hidden by closing it, so anything typed but not
+        // applied, a key included, would still be there the next time it opened.
+        _settingsPanel.DiscardChanges();
+    }
 }
