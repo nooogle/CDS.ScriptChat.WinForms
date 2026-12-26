@@ -11,7 +11,7 @@ namespace CDS.ScriptChat.Core;
 /// Keeping them in one place fixes the event IDs and the message templates, so a log file can be
 /// filtered by ID rather than by matching on prose. IDs are banded by area: 1000–1099 session,
 /// 1100–1199 client factory, 1200–1299 orientation resolution, 2000–2099 the chat controller,
-/// 2200–2299 key storage.
+/// 2100–2199 the settings controller, 2200–2299 key storage.
 /// </para>
 /// <para>
 /// <b>No content-bearing message exists here, at any level (D16, D17).</b> Prompt text, response
@@ -335,6 +335,89 @@ internal static partial class ScriptChatLog
     public static partial void EditActionIgnored(this ILogger logger);
 
     [LoggerMessage(
+        EventId = 2100,
+        EventName = "ProviderSelectionChanged",
+        Level = LogLevel.Information,
+        Message = "Provider selection changed to {Provider}. Model={ModelId} HasStoredKey={HasStoredKey}")]
+    public static partial void ProviderSelectionChanged(
+        this ILogger logger,
+        ScriptChatProvider provider,
+        string modelId,
+        bool hasStoredKey);
+
+    [LoggerMessage(
+        EventId = 2101,
+        EventName = "ConfigurationApplied",
+        Level = LogLevel.Information,
+        Message = "Configuration applied. Provider={Provider} Model={ModelId} ApiKeyLength={ApiKeyLength}")]
+    public static partial void ConfigurationApplied(
+        this ILogger logger,
+        ScriptChatProvider provider,
+        string modelId,
+        int apiKeyLength);
+
+    [LoggerMessage(
+        EventId = 2102,
+        EventName = "ConfigurationIncomplete",
+        Level = LogLevel.Warning,
+        Message = "Configuration is incomplete and was not applied: {Reason}")]
+    public static partial void ConfigurationIncomplete(this ILogger logger, string reason);
+
+    [LoggerMessage(
+        EventId = 2110,
+        EventName = "ConnectionTestStarted",
+        Level = LogLevel.Information,
+        Message = "Testing the {Provider} connection with model {ModelId}.")]
+    public static partial void ConnectionTestStarted(
+        this ILogger logger,
+        ScriptChatProvider provider,
+        string modelId);
+
+    [LoggerMessage(
+        EventId = 2111,
+        EventName = "ConnectionTestSucceeded",
+        Level = LogLevel.Information,
+        Message = "Connection test succeeded in {ElapsedMs}ms. Provider={Provider} ReplyLength={ReplyLength}")]
+    public static partial void ConnectionTestSucceeded(
+        this ILogger logger,
+        long elapsedMs,
+        ScriptChatProvider provider,
+        int replyLength);
+
+    [LoggerMessage(
+        EventId = 2112,
+        EventName = "ConnectionTestFailed",
+        Level = LogLevel.Error,
+        Message = "Connection test failed after {ElapsedMs}ms. Provider={Provider}")]
+    public static partial void ConnectionTestFailed(
+        this ILogger logger,
+        Exception exception,
+        long elapsedMs,
+        ScriptChatProvider provider);
+
+    [LoggerMessage(
+        EventId = 2120,
+        EventName = "ModelListFetched",
+        Level = LogLevel.Information,
+        Message = "Fetched the {Provider} model list in {ElapsedMs}ms. ModelCount={ModelCount}")]
+    public static partial void ModelListFetched(
+        this ILogger logger,
+        ScriptChatProvider provider,
+        long elapsedMs,
+        int modelCount);
+
+    [LoggerMessage(
+        EventId = 2121,
+        EventName = "ModelListFetchFailed",
+        Level = LogLevel.Warning,
+        Message = "Could not fetch the {Provider} model list after {ElapsedMs}ms; keeping the built-in list.")]
+    public static partial void ModelListFetchFailed(
+        this ILogger logger,
+        Exception exception,
+        ScriptChatProvider provider,
+        long elapsedMs);
+
+    [LoggerMessage(
         EventId = 2200,
         EventName = "ApiKeyLoaded",
         Level = LogLevel.Information,
@@ -372,4 +455,15 @@ internal static partial class ScriptChatLog
         Level = LogLevel.Information,
         Message = "Stored API key removed for {Provider}. Existed={Existed}")]
     public static partial void ApiKeyCleared(this ILogger logger, ScriptChatProvider provider, bool existed);
+
+    [LoggerMessage(
+        EventId = 2205,
+        EventName = "ApiKeyStoreFailed",
+        Level = LogLevel.Error,
+        Message = "The API key store failed while trying to {Operation} the {Provider} key.")]
+    public static partial void ApiKeyStoreFailed(
+        this ILogger logger,
+        Exception exception,
+        string operation,
+        ScriptChatProvider provider);
 }

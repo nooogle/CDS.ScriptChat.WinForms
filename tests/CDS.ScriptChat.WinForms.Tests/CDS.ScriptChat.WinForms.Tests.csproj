@@ -32,6 +32,7 @@
 		     stays in one place. -->
 		<Compile Include="..\CDS.ScriptChat.Core.Tests\FakeChatClient.cs" Link="FakeChatClient.cs" />
 		<Compile Include="..\CDS.ScriptChat.Core.Tests\HeldChatClient.cs" Link="HeldChatClient.cs" />
+		<Compile Include="..\CDS.ScriptChat.Core.Tests\FakeApiKeyStore.cs" Link="FakeApiKeyStore.cs" />
 		<!-- The same host-shaped API fixtures the Core tests use, so AddScript is exercised
 		     against a realistic globals type rather than a second set of stand-ins. -->
 		<Compile Include="..\CDS.ScriptChat.Core.Tests\SampleScriptTypes.cs" Link="SampleScriptTypes.cs" />

@@ -13,7 +13,7 @@ public static class TestAssemblySetup
     [AssemblyInitialize]
     public static void Initialize(TestContext context)
     {
-        ScriptChatSettingsPanel.DefaultModelListSource =
+        ScriptChatSettingsController.DefaultModelListSource =
             (_, _, _) => Task.FromResult<IReadOnlyList<ScriptChatModelInfo>>([]);
     }
 }

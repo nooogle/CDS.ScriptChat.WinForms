@@ -1,0 +1,440 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace CDS.ScriptChat.Core;
+
+/// <summary>
+/// Everything a settings panel does apart from drawing it (UC6): choosing a provider and model,
+/// entering and storing the user's own API key, and checking that it works. Each UI package puts
+/// a thin view over one of these (D28).
+/// </summary>
+/// <remarks>
+/// <para>
+/// The key is held only as long as it is on screen, and is written through
+/// <see cref="IApiKeyStore"/> — never logged, never put in a status message, and never sent
+/// anywhere but the provider's own SDK call (D3).
+/// </para>
+/// <para>
+/// Call it from the UI thread only; its awaits deliberately resume on the caller's
+/// <see cref="SynchronizationContext"/>.
+/// </para>
+/// </remarks>
+public sealed class ScriptChatSettingsController : INotifyPropertyChanged
+{
+    private readonly Dictionary<ScriptChatProvider, IReadOnlyList<string>> _fetchedModelIds = [];
+    private IApiKeyStore? _keyStore;
+    private ILoggerFactory? _loggerFactory;
+    private ILogger _logger = NullLogger.Instance;
+    private CancellationTokenSource? _modelFetchCancellation;
+    private ScriptChatProvider _selectedProvider = ScriptChatProvider.Claude;
+    private IReadOnlyList<string> _modelIds;
+    private string _modelId;
+    private string _apiKey = string.Empty;
+    private string _statusText = string.Empty;
+    private bool _isBusy;
+
+    /// <summary>Initialises a new instance of the <see cref="ScriptChatSettingsController"/> class.</summary>
+    public ScriptChatSettingsController()
+    {
+        _modelIds = ScriptChatModels.ForProvider(_selectedProvider);
+        _modelId = ScriptChatModels.DefaultForProvider(_selectedProvider);
+    }
+
+    /// <inheritdoc />
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>
+    /// Raised when the user applies a configuration that is complete enough to use.
+    /// </summary>
+    public event EventHandler<ScriptChatConfigurationEventArgs>? ConfigurationApplied;
+
+    /// <summary>Gets the providers to offer, in order.</summary>
+    public IReadOnlyList<ScriptChatProvider> Providers { get; } = Enum.GetValues<ScriptChatProvider>();
+
+    /// <summary>
+    /// Gets or sets where API keys are kept between sessions. Leave unset to keep the entered key
+    /// in memory only, until the provider is changed.
+    /// </summary>
+    public IApiKeyStore? KeyStore
+    {
+        get => _keyStore;
+        set
+        {
+            _keyStore = value;
+            LoadStoredKey();
+            _ = RefreshModelsAsync();
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the factory the controller logs through, including the connection test it
+    /// runs. <see langword="null"/> — the default — disables logging.
+    /// </summary>
+    /// <remarks>
+    /// Never receives key material at any level, only a key's length (D3). Set this before
+    /// <see cref="KeyStore"/> if you want the store's own load to be logged.
+    /// </remarks>
+    public ILoggerFactory? LoggerFactory
+    {
+        get => _loggerFactory;
+        set
+        {
+            _loggerFactory = value;
+            _logger = value?.CreateLogger(typeof(ScriptChatSettingsController)) ?? NullLogger.Instance;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the chosen provider. Changing it resets the model to that provider's default
+    /// and loads the key stored for it.
+    /// </summary>
+    public ScriptChatProvider SelectedProvider
+    {
+        get => _selectedProvider;
+        set
+        {
+            if (_selectedProvider == value)
+            {
+                return;
+            }
+
+            _selectedProvider = value;
+            OnPropertyChanged(nameof(SelectedProvider));
+
+            ModelIds = _fetchedModelIds.TryGetValue(value, out var fetched)
+                ? fetched
+                : ScriptChatModels.ForProvider(value);
+            ModelId = ScriptChatModels.DefaultForProvider(value);
+            LoadStoredKey();
+            StatusText = string.Empty;
+
+            _logger.ProviderSelectionChanged(value, ModelId.Trim(), HasApiKey);
+
+            _ = RefreshModelsAsync();
+        }
+    }
+
+    /// <summary>
+    /// Gets the model IDs to suggest for <see cref="SelectedProvider"/>: the provider's own list
+    /// once it has been fetched, a built-in one until then (D25).
+    /// </summary>
+    public IReadOnlyList<string> ModelIds
+    {
+        get => _modelIds;
+        private set => SetField(ref _modelIds, value);
+    }
+
+    /// <summary>
+    /// Gets or sets the model ID as entered. Free text, so that a model missing from
+    /// <see cref="ModelIds"/> can still be used.
+    /// </summary>
+    [AllowNull]
+    public string ModelId
+    {
+        get => _modelId;
+        set => SetField(ref _modelId, value ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Gets or sets the API key as entered. A secret: a view shows it masked and passes it
+    /// nowhere else (D3).
+    /// </summary>
+    [AllowNull]
+    public string ApiKey
+    {
+        get => _apiKey;
+        set
+        {
+            if (SetField(ref _apiKey, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasApiKey));
+            }
+        }
+    }
+
+    /// <summary>Gets a value indicating whether a key has been entered or loaded.</summary>
+    public bool HasApiKey => !string.IsNullOrWhiteSpace(ApiKey);
+
+    /// <summary>
+    /// Gets a value indicating whether a connection test is running, during which the buttons
+    /// should be disabled.
+    /// </summary>
+    public bool IsBusy
+    {
+        get => _isBusy;
+        private set => SetField(ref _isBusy, value);
+    }
+
+    /// <summary>Gets the status line. Never contains the key.</summary>
+    public string StatusText
+    {
+        get => _statusText;
+        private set => SetField(ref _statusText, value);
+    }
+
+    /// <summary>
+    /// Gets or sets where every new controller gets its live model list from. Tests replace it so
+    /// that a stored key never reaches a real provider.
+    /// </summary>
+    internal static Func<ScriptChatProvider, string, CancellationToken, Task<IReadOnlyList<ScriptChatModelInfo>>> DefaultModelListSource { get; set; } =
+        ScriptChatModelCatalog.ListModelsAsync;
+
+    /// <summary>Gets or sets where this controller gets its live model list from.</summary>
+    internal Func<ScriptChatProvider, string, CancellationToken, Task<IReadOnlyList<ScriptChatModelInfo>>> ModelListSource { get; set; } =
+        DefaultModelListSource;
+
+    /// <summary>Gets or sets what builds the client a connection test uses. Tests replace it.</summary>
+    internal Func<ScriptChatClientOptions, ILoggerFactory?, IChatClient> ClientFactory { get; set; } =
+        ScriptChatClientFactory.Create;
+
+    /// <summary>Builds the client options from what is currently entered.</summary>
+    /// <returns>The options, ready for <see cref="ScriptChatClientFactory.Create(ScriptChatClientOptions, ILoggerFactory?)"/>.</returns>
+    /// <exception cref="InvalidOperationException">No API key or model has been entered.</exception>
+    public ScriptChatClientOptions BuildClientOptions()
+    {
+        if (!HasApiKey)
+        {
+            throw new InvalidOperationException("No API key has been entered.");
+        }
+
+        var modelId = ModelId.Trim();
+        if (modelId.Length == 0)
+        {
+            throw new InvalidOperationException("No model has been selected.");
+        }
+
+        return new ScriptChatClientOptions
+        {
+            Provider = SelectedProvider,
+            ApiKey = ApiKey.Trim(),
+            ModelId = modelId,
+        };
+    }
+
+    /// <summary>
+    /// Stores the key and raises <see cref="ConfigurationApplied"/>, or says on the status line
+    /// what is missing or went wrong.
+    /// </summary>
+    public void Apply()
+    {
+        if (!TryBuildClientOptions(out var options) || !TryStoreKey(options))
+        {
+            return;
+        }
+
+        StatusText = $"Applied {options.Provider} · {options.ModelId}.";
+        _logger.ConfigurationApplied(options.Provider, options.ModelId, options.ApiKey.Length);
+        ConfigurationApplied?.Invoke(this, new ScriptChatConfigurationEventArgs(options));
+
+        _ = RefreshModelsAsync();
+    }
+
+    /// <summary>
+    /// Sends one tiny request to check the key and model work, and reports the outcome on the
+    /// status line. Never throws for a failed connection.
+    /// </summary>
+    /// <returns>A task that completes when the outcome is known.</returns>
+    public async Task TestConnectionAsync()
+    {
+        if (!TryBuildClientOptions(out var options))
+        {
+            return;
+        }
+
+        IsBusy = true;
+        StatusText = "Testing…";
+        _logger.ConnectionTestStarted(options.Provider, options.ModelId);
+
+        var stopwatch = Stopwatch.StartNew();
+
+        try
+        {
+            using var client = ClientFactory(options, _loggerFactory);
+
+            // Deliberately tiny: this is a credential and reachability check, not a warm-up.
+            var response = await client
+                .GetResponseAsync(
+                    [new ChatMessage(ChatRole.User, "Reply with the single word: ok")],
+                    new ChatOptions { MaxOutputTokens = 16 })
+                .ConfigureAwait(true);
+
+            StatusText = string.IsNullOrWhiteSpace(response.Text)
+                ? "Connected, but the provider returned nothing."
+                : "Connection succeeded.";
+
+            _logger.ConnectionTestSucceeded(
+                stopwatch.ElapsedMilliseconds,
+                options.Provider,
+                response.Text?.Length ?? 0);
+
+            _ = RefreshModelsAsync();
+        }
+        catch (Exception ex)
+        {
+            // The provider's message can be surfaced: it describes the failure, and the key
+            // itself is never part of it. The log keeps the stack the status line cannot show.
+            _logger.ConnectionTestFailed(ex, stopwatch.ElapsedMilliseconds, options.Provider);
+            StatusText = $"Connection failed: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    /// <summary>Clears the entered key and removes the one stored for this provider.</summary>
+    public void ForgetKey()
+    {
+        ApiKey = string.Empty;
+
+        if (_keyStore is null)
+        {
+            StatusText = "Key cleared.";
+            return;
+        }
+
+        try
+        {
+            _keyStore.Clear(SelectedProvider);
+            StatusText = "Stored key removed.";
+        }
+        catch (Exception ex)
+        {
+            _logger.ApiKeyStoreFailed(ex, "remove", SelectedProvider);
+            StatusText = $"Could not remove the stored key: {ex.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Replaces the built-in model list with the one the provider reports for the entered key,
+    /// once per provider for the life of the controller. Any failure leaves the built-in list in
+    /// place.
+    /// </summary>
+    internal async Task RefreshModelsAsync()
+    {
+        var provider = SelectedProvider;
+        var apiKey = ApiKey.Trim();
+        if (apiKey.Length == 0
+            || !ScriptChatModelCatalog.CanListModels(provider)
+            || _fetchedModelIds.ContainsKey(provider))
+        {
+            return;
+        }
+
+        _modelFetchCancellation?.Cancel();
+        var cancellation = new CancellationTokenSource();
+        _modelFetchCancellation = cancellation;
+
+        var stopwatch = Stopwatch.StartNew();
+
+        try
+        {
+            var models = await ModelListSource(provider, apiKey, cancellation.Token).ConfigureAwait(true);
+            _logger.ModelListFetched(provider, stopwatch.ElapsedMilliseconds, models.Count);
+
+            if (models.Count == 0)
+            {
+                return;
+            }
+
+            var modelIds = models.Select(model => model.Id).ToArray();
+            _fetchedModelIds[provider] = modelIds;
+
+            if (SelectedProvider == provider)
+            {
+                ModelIds = modelIds;
+            }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            _logger.ModelListFetchFailed(ex, provider, stopwatch.ElapsedMilliseconds);
+
+            if (SelectedProvider == provider)
+            {
+                StatusText = $"Could not fetch the model list: {ex.Message}";
+            }
+        }
+    }
+
+    private void LoadStoredKey()
+    {
+        if (_keyStore is null)
+        {
+            // The entered key is not tied to a provider, so one left in place would be sent to
+            // the newly selected one by the next test or model-list fetch.
+            ApiKey = string.Empty;
+            return;
+        }
+
+        try
+        {
+            ApiKey = _keyStore.Load(SelectedProvider);
+        }
+        catch (Exception ex)
+        {
+            _logger.ApiKeyStoreFailed(ex, "read", SelectedProvider);
+            ApiKey = string.Empty;
+            StatusText = "Could not read the stored key. Enter it again.";
+        }
+    }
+
+    private bool TryBuildClientOptions([NotNullWhen(true)] out ScriptChatClientOptions? options)
+    {
+        try
+        {
+            options = BuildClientOptions();
+            return true;
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.ConfigurationIncomplete(ex.Message);
+            StatusText = ex.Message;
+            options = null;
+            return false;
+        }
+    }
+
+    private bool TryStoreKey(ScriptChatClientOptions options)
+    {
+        if (_keyStore is null)
+        {
+            return true;
+        }
+
+        try
+        {
+            _keyStore.Save(options.Provider, options.ApiKey);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.ApiKeyStoreFailed(ex, "store", options.Provider);
+            StatusText = $"Could not store the key: {ex.Message}";
+            return false;
+        }
+    }
+
+    private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+        {
+            return false;
+        }
+
+        field = value;
+        OnPropertyChanged(propertyName);
+        return true;
+    }
+
+    private void OnPropertyChanged(string? propertyName) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+}

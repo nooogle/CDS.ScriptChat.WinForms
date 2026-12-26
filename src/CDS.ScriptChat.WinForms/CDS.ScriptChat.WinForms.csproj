@@ -22,8 +22,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<!-- Referenced directly rather than relied on transitively: the LoggerMessage source
-		     generator ships in this package, and analysers do not flow across a ProjectReference. -->
+		<!-- Referenced directly because ILoggerFactory is part of these controls' public API. -->
 		<PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
 		<!-- MarkdownTextBox for turn rendering — the official, upstream version of the control
 		     this project built locally. Depends on Markdig only; no WebView2, no host process, no

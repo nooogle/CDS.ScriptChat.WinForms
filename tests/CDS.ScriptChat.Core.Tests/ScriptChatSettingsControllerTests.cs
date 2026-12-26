@@ -1,0 +1,213 @@
+using AwesomeAssertions;
+
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+
+namespace CDS.ScriptChat.Core.Tests;
+
+[TestClass]
+[TestCategory("SettingsController")]
+public sealed class ScriptChatSettingsControllerTests
+{
+    [TestMethod]
+    public void NewController_StartsOnClaudeWithItsDefaultModelAndNoKey()
+    {
+        var controller = CreateController();
+
+        controller.SelectedProvider.Should().Be(ScriptChatProvider.Claude);
+        controller.ModelId.Should().Be(ScriptChatModels.ClaudeDefault);
+        controller.ModelIds.Should().Equal(ScriptChatModels.ForProvider(ScriptChatProvider.Claude));
+        controller.HasApiKey.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public void SelectedProvider_Changed_LoadsThatProvidersModelsAndKey()
+    {
+        var controller = CreateController(new FakeApiKeyStore { [ScriptChatProvider.OpenAI] = "openai-key" });
+
+        controller.SelectedProvider = ScriptChatProvider.OpenAI;
+
+        controller.ApiKey.Should().Be("openai-key");
+        controller.ModelIds.Should().Equal(ScriptChatModels.ForProvider(ScriptChatProvider.OpenAI));
+        controller.ModelId.Should().Be(ScriptChatModels.DefaultForProvider(ScriptChatProvider.OpenAI));
+    }
+
+    [TestMethod]
+    public void SelectedProvider_ChangedWithNoKeyStore_NeverSendsTheKeyToTheNewProvider()
+    {
+        var asked = new List<ScriptChatProvider>();
+        var controller = CreateController();
+        controller.ModelListSource = (provider, _, _) =>
+        {
+            asked.Add(provider);
+            return Models();
+        };
+        controller.ApiKey = "sk-ant-typed-in";
+
+        controller.SelectedProvider = ScriptChatProvider.OpenAI;
+
+        controller.HasApiKey.Should().BeFalse();
+        asked.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public void Apply_Complete_StoresTheTrimmedKeyAndRaisesTheEvent()
+    {
+        var store = new FakeApiKeyStore();
+        var controller = CreateController(store);
+        ScriptChatClientOptions? applied = null;
+        controller.ConfigurationApplied += (_, e) => applied = e.ClientOptions;
+        controller.ApiKey = "  a-key  ";
+        controller.ModelId = " some-model ";
+
+        controller.Apply();
+
+        applied!.ApiKey.Should().Be("a-key");
+        applied.ModelId.Should().Be("some-model");
+        store.Load(ScriptChatProvider.Claude).Should().Be("a-key");
+        controller.StatusText.Should().Be("Applied Claude · some-model.");
+    }
+
+    [TestMethod]
+    [DataRow("", "some-model", "No API key has been entered.")]
+    [DataRow("a-key", " ", "No model has been selected.")]
+    public void Apply_Incomplete_SaysWhatIsMissing(string apiKey, string modelId, string expected)
+    {
+        var controller = CreateController();
+        var raised = false;
+        controller.ConfigurationApplied += (_, _) => raised = true;
+        controller.ApiKey = apiKey;
+        controller.ModelId = modelId;
+
+        controller.Apply();
+
+        raised.Should().BeFalse();
+        controller.StatusText.Should().Be(expected);
+    }
+
+    [TestMethod]
+    public void Apply_KeyCannotBeStored_SaysSoAndDoesNotApply()
+    {
+        var controller = CreateController(new FakeApiKeyStore { SaveThrows = new IOException("disk full") });
+        var raised = false;
+        controller.ConfigurationApplied += (_, _) => raised = true;
+        controller.ApiKey = "a-key";
+
+        controller.Apply();
+
+        raised.Should().BeFalse();
+        controller.StatusText.Should().Be("Could not store the key: disk full");
+    }
+
+    [TestMethod]
+    public void KeyStore_ReadFails_SaysSoAndLeavesTheKeyBlank()
+    {
+        var controller = CreateController(new FakeApiKeyStore { LoadThrows = new IOException("locked") });
+
+        controller.HasApiKey.Should().BeFalse();
+        controller.StatusText.Should().Be("Could not read the stored key. Enter it again.");
+    }
+
+    [TestMethod]
+    public void ForgetKey_RemovesItFromTheStore()
+    {
+        var store = new FakeApiKeyStore { [ScriptChatProvider.Claude] = "a-key" };
+        var controller = CreateController(store);
+
+        controller.ForgetKey();
+
+        controller.HasApiKey.Should().BeFalse();
+        store.Load(ScriptChatProvider.Claude).Should().BeNull();
+        controller.StatusText.Should().Be("Stored key removed.");
+    }
+
+    [TestMethod]
+    public async Task TestConnection_IsBusyUntilTheReplyThenReportsSuccess()
+    {
+        var held = new HeldChatClient();
+        var controller = CreateController();
+        controller.ClientFactory = (_, _) => held;
+        controller.ApiKey = "a-key";
+
+        var test = controller.TestConnectionAsync();
+        controller.IsBusy.Should().BeTrue();
+        controller.StatusText.Should().Be("Testing…");
+        held.Release(FakeChatClient.Text("ok"));
+        await test;
+
+        controller.IsBusy.Should().BeFalse();
+        controller.StatusText.Should().Be("Connection succeeded.");
+    }
+
+    [TestMethod]
+    public async Task TestConnection_Fails_ReportsWhyAndIsNoLongerBusy()
+    {
+        var controller = CreateController();
+        controller.ClientFactory = (_, _) => throw new NotSupportedException("not wired");
+        controller.ApiKey = "a-key";
+
+        await controller.TestConnectionAsync();
+
+        controller.IsBusy.Should().BeFalse();
+        controller.StatusText.Should().Be("Connection failed: not wired");
+    }
+
+    [TestMethod]
+    public async Task RefreshModels_Fetched_ReplacesTheListAndKeepsTheEnteredModel()
+    {
+        var controller = CreateController();
+        controller.ModelListSource = (_, _, _) => Models("newest", "older");
+        controller.ApiKey = "a-key";
+        controller.ModelId = "my-own-model";
+
+        await controller.RefreshModelsAsync();
+
+        controller.ModelIds.Should().Equal("newest", "older");
+        controller.ModelId.Should().Be("my-own-model");
+    }
+
+    [TestMethod]
+    public async Task RefreshModels_ProviderChangedMeanwhile_DoesNotShowTheOldProvidersList()
+    {
+        var claudeModels = new TaskCompletionSource<IReadOnlyList<ScriptChatModelInfo>>();
+        var controller = CreateController();
+        controller.ModelListSource = (_, _, _) => claudeModels.Task;
+        controller.ApiKey = "a-key";
+        var refresh = controller.RefreshModelsAsync();
+
+        controller.SelectedProvider = ScriptChatProvider.OpenAI;
+        claudeModels.SetResult([new("claude-newest", null, default)]);
+        await refresh;
+
+        controller.ModelIds.Should().Equal(ScriptChatModels.ForProvider(ScriptChatProvider.OpenAI));
+        controller.SelectedProvider = ScriptChatProvider.Claude;
+        controller.ModelIds.Should().Equal("claude-newest");
+    }
+
+    [TestMethod]
+    public async Task Logging_NeverContainsTheKey()
+    {
+        using var logs = new CapturingLoggerProvider(LogLevel.Trace);
+        var controller = CreateController();
+        controller.LoggerFactory = logs;
+        controller.KeyStore = new FakeApiKeyStore();
+        controller.ClientFactory = (_, _) => new FakeChatClient(FakeChatClient.Text("ok"));
+        controller.ApiKey = "sk-very-secret";
+
+        await controller.TestConnectionAsync();
+        controller.Apply();
+        controller.SelectedProvider = ScriptChatProvider.OpenAI;
+        controller.ForgetKey();
+
+        logs.Entries.Should().NotBeEmpty();
+        logs.Entries.Should().NotContain(entry => entry.ToString().Contains("sk-very-secret"));
+        controller.StatusText.Should().NotContain("sk-very-secret");
+    }
+
+    private static ScriptChatSettingsController CreateController(IApiKeyStore? store = null) =>
+        new() { ModelListSource = (_, _, _) => Models(), KeyStore = store };
+
+    private static Task<IReadOnlyList<ScriptChatModelInfo>> Models(params string[] ids) =>
+        Task.FromResult<IReadOnlyList<ScriptChatModelInfo>>(
+            [.. ids.Select(id => new ScriptChatModelInfo(id, null, default))]);
+}

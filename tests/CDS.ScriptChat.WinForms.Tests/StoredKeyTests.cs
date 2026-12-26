@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 
 using CDS.ScriptChat.Core;
+using CDS.ScriptChat.Core.Tests;
 
 namespace CDS.ScriptChat.WinForms.Tests;
 

@@ -1,6 +1,4 @@
-using CDS.ScriptChat.Core;
-
-namespace CDS.ScriptChat.WinForms.Tests;
+namespace CDS.ScriptChat.Core.Tests;
 
 /// <summary>An in-memory key store, so tests never touch the user's real AppData.</summary>
 internal sealed class FakeApiKeyStore : IApiKeyStore
@@ -10,6 +8,8 @@ internal sealed class FakeApiKeyStore : IApiKeyStore
     public List<ScriptChatProvider> Loaded { get; } = [];
 
     public Exception? LoadThrows { get; init; }
+
+    public Exception? SaveThrows { get; init; }
 
     public string this[ScriptChatProvider provider]
     {
@@ -28,7 +28,15 @@ internal sealed class FakeApiKeyStore : IApiKeyStore
         return _keys.TryGetValue(provider, out var key) ? key : null;
     }
 
-    public void Save(ScriptChatProvider provider, string apiKey) => _keys[provider] = apiKey;
+    public void Save(ScriptChatProvider provider, string apiKey)
+    {
+        if (SaveThrows is not null)
+        {
+            throw SaveThrows;
+        }
+
+        _keys[provider] = apiKey;
+    }
 
     public void Clear(ScriptChatProvider provider) => _keys.Remove(provider);
 }
