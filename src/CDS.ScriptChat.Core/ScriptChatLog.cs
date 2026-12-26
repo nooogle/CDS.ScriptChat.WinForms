@@ -10,8 +10,8 @@ namespace CDS.ScriptChat.Core;
 /// <para>
 /// Keeping them in one place fixes the event IDs and the message templates, so a log file can be
 /// filtered by ID rather than by matching on prose. IDs are banded by area: 1000–1099 session,
-/// 1100–1199 client factory, 1200–1299 orientation resolution, 2200–2299 key storage. The WinForms
-/// assembly uses the rest of the 2000 band.
+/// 1100–1199 client factory, 1200–1299 orientation resolution, 2000–2099 the chat controller,
+/// 2200–2299 key storage.
 /// </para>
 /// <para>
 /// <b>No content-bearing message exists here, at any level (D16, D17).</b> Prompt text, response
@@ -224,6 +224,115 @@ internal static partial class ScriptChatLog
         Level = LogLevel.Warning,
         Message = "No orientation blurb: no file at {Path} and the host context supplied none. The model will work without host-specific orientation.")]
     public static partial void OrientationNotResolved(this ILogger logger, string path);
+
+    [LoggerMessage(
+        EventId = 2000,
+        EventName = "PanelConfigured",
+        Level = LogLevel.Information,
+        Message = "Chat panel configured. Provider={Provider} Model={ModelId}")]
+    public static partial void PanelConfigured(this ILogger logger, ScriptChatProvider provider, string modelId);
+
+    [LoggerMessage(
+        EventId = 2001,
+        EventName = "PanelConfigurationFailed",
+        Level = LogLevel.Error,
+        Message = "Configuring the chat panel for {Provider} failed; the panel is now unavailable.")]
+    public static partial void PanelConfigurationFailed(
+        this ILogger logger,
+        Exception exception,
+        ScriptChatProvider provider);
+
+    [LoggerMessage(
+        EventId = 2002,
+        EventName = "SessionAttached",
+        Level = LogLevel.Information,
+        Message = "Session attached. ExistingTurns={ExistingTurns} HasScriptProvider={HasScriptProvider} HasScriptSetter={HasScriptSetter}")]
+    public static partial void SessionAttached(
+        this ILogger logger,
+        int existingTurns,
+        bool hasScriptProvider,
+        bool hasScriptSetter);
+
+    [LoggerMessage(
+        EventId = 2003,
+        EventName = "SessionDetached",
+        Level = LogLevel.Information,
+        Message = "Session detached; the panel is inert.")]
+    public static partial void SessionDetached(this ILogger logger);
+
+    [LoggerMessage(
+        EventId = 2004,
+        EventName = "PanelUnavailable",
+        Level = LogLevel.Information,
+        Message = "Chat panel marked unavailable: {Reason}")]
+    public static partial void PanelUnavailable(this ILogger logger, string reason);
+
+    [LoggerMessage(
+        EventId = 2010,
+        EventName = "SendRequested",
+        Level = LogLevel.Information,
+        Message = "Send requested. MessageLength={MessageLength} ScriptLength={ScriptLength}")]
+    public static partial void SendRequested(this ILogger logger, int messageLength, int scriptLength);
+
+    [LoggerMessage(
+        EventId = 2011,
+        EventName = "SendIgnored",
+        Level = LogLevel.Debug,
+        Message = "Send ignored: {Reason}")]
+    public static partial void SendIgnored(this ILogger logger, string reason);
+
+    [LoggerMessage(
+        EventId = 2012,
+        EventName = "SendCompleted",
+        Level = LogLevel.Information,
+        Message = "Send completed in {ElapsedMs}ms. ProposedEdit={ProposedEdit} SymbolLookups={SymbolLookups}")]
+    public static partial void SendCompleted(
+        this ILogger logger,
+        long elapsedMs,
+        bool proposedEdit,
+        int symbolLookups);
+
+    [LoggerMessage(
+        EventId = 2013,
+        EventName = "SendFailed",
+        Level = LogLevel.Error,
+        Message = "Send failed after {ElapsedMs}ms; the failure was shown in the transcript.")]
+    public static partial void SendFailed(this ILogger logger, Exception exception, long elapsedMs);
+
+    [LoggerMessage(
+        EventId = 2020,
+        EventName = "EditAccepted",
+        Level = LogLevel.Information,
+        Message = "Turn {TurnIndex} edit accepted and applied. ScriptLength={ScriptLength}")]
+    public static partial void EditAccepted(this ILogger logger, int turnIndex, int scriptLength);
+
+    [LoggerMessage(
+        EventId = 2021,
+        EventName = "EditRejected",
+        Level = LogLevel.Information,
+        Message = "Turn {TurnIndex} edit rejected.")]
+    public static partial void EditRejected(this ILogger logger, int turnIndex);
+
+    [LoggerMessage(
+        EventId = 2022,
+        EventName = "EditApplyFailed",
+        Level = LogLevel.Error,
+        Message = "Applying turn {TurnIndex}'s accepted edit to the host editor failed; the proposal stays pending.")]
+    public static partial void EditApplyFailed(this ILogger logger, Exception exception, int turnIndex);
+
+    [LoggerMessage(
+        EventId = 2023,
+        EventName = "EditApplyHadNoSetter",
+        Level = LogLevel.Warning,
+        Message = "An edit was accepted but no ScriptTextSetter is configured, so nothing was applied.")]
+    public static partial void EditApplyHadNoSetter(this ILogger logger);
+
+    [LoggerMessage(
+        EventId = 2024,
+        EventName = "EditActionIgnored",
+        Level = LogLevel.Debug,
+        Message = "An accept or reject was ignored: the turn is no longer pending review.")]
+    public static partial void EditActionIgnored(this ILogger logger);
 
     [LoggerMessage(
         EventId = 2200,

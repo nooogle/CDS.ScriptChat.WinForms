@@ -1,6 +1,6 @@
 using Microsoft.Extensions.AI;
 
-namespace CDS.ScriptChat.WinForms.Tests;
+namespace CDS.ScriptChat.Core.Tests;
 
 /// <summary>
 /// A chat client whose one reply is held until the test releases it, so a test can act while a

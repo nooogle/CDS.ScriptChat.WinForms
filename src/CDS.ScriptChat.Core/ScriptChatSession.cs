@@ -150,9 +150,22 @@ public sealed class ScriptChatSession
     }
 
     /// <summary>
-    /// Gets the transcript as the panel renders it, oldest first.
+    /// Gets a snapshot of the transcript as the panel renders it, oldest first.
     /// </summary>
-    public IReadOnlyList<ChatTurn> Turns => _turns;
+    /// <remarks>
+    /// A snapshot because a reply is recorded on a thread-pool thread, which can happen while a
+    /// panel is rendering this conversation on the UI thread.
+    /// </remarks>
+    public IReadOnlyList<ChatTurn> Turns
+    {
+        get
+        {
+            lock (_turnsLock)
+            {
+                return [.. _turns];
+            }
+        }
+    }
 
     /// <summary>
     /// Gets the script as it stood when a turn was sent, so a proposed edit can be shown as a
@@ -164,9 +177,13 @@ public sealed class ScriptChatSession
     public string GetScriptBaseline(int turnIndex)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(turnIndex);
-        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(turnIndex, _turnBaselines.Count);
 
-        return _turnBaselines[turnIndex];
+        lock (_turnsLock)
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(turnIndex, _turnBaselines.Count);
+
+            return _turnBaselines[turnIndex];
+        }
     }
 
     /// <summary>

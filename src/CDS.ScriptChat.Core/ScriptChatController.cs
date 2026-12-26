@@ -1,0 +1,607 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace CDS.ScriptChat.Core;
+
+/// <summary>
+/// Everything a chat panel does apart from drawing it: sending, accepting and rejecting edits,
+/// prompt recall, the transcript and the status line. Each UI package puts a thin view over one
+/// of these (D28).
+/// </summary>
+/// <remarks>
+/// <para>
+/// Call it from the UI thread only. Unlike the rest of this library its awaits deliberately
+/// resume on the caller's <see cref="SynchronizationContext"/>, because every event it raises
+/// lands on a control.
+/// </para>
+/// <para>
+/// It never touches an editor directly. It reads the script through
+/// <see cref="ScriptTextProvider"/> and writes an accepted edit through
+/// <see cref="ScriptTextSetter"/> (D15).
+/// </para>
+/// </remarks>
+public sealed class ScriptChatController : INotifyPropertyChanged, IDisposable
+{
+    private const string NoScriptSourceStatus = "No script source configured.";
+
+    private readonly ObservableCollection<ChatTranscriptEntry> _transcript = [];
+    private readonly PromptRecall _recall = new();
+    private ScriptChatSession? _session;
+    private ILoggerFactory? _loggerFactory;
+    private ILogger _logger = NullLogger.Instance;
+    private Func<string>? _scriptTextProvider;
+    private string _inputText = string.Empty;
+    private string _statusText = "Not configured.";
+
+    /// <summary>
+    /// Index into <see cref="ScriptChatSession.Turns"/> of the one proposal awaiting a decision,
+    /// or <see langword="null"/> when there is none.
+    /// </summary>
+    /// <remarks>
+    /// Only one proposal can be pending at a time — sending is refused while this is set, so a
+    /// proposal can never be silently superseded or buried by later chat before the user decides
+    /// on it (D5, D18).
+    /// </remarks>
+    private int? _pendingTurnIndex;
+
+    /// <summary>
+    /// The chat client created by <see cref="Configure"/>, which this controller owns and must
+    /// dispose. Null when the session came from <see cref="AttachSession"/>, where the caller
+    /// keeps ownership.
+    /// </summary>
+    private IChatClient? _ownedChatClient;
+
+    /// <summary>Initialises a new instance of the <see cref="ScriptChatController"/> class.</summary>
+    public ScriptChatController()
+    {
+        Transcript = new ReadOnlyObservableCollection<ChatTranscriptEntry>(_transcript);
+    }
+
+    /// <inheritdoc />
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>
+    /// Raised after an accepted edit has been handed to <see cref="ScriptTextSetter"/>, so the
+    /// host can react — refocus the editor, mark the document dirty, and so on.
+    /// </summary>
+    public event EventHandler<ScriptEditAcceptedEventArgs>? EditAccepted;
+
+    /// <summary>
+    /// Gets or sets the callback that returns the script currently open in the host's editor.
+    /// Called once per turn, so the model always sees the live buffer.
+    /// </summary>
+    public Func<string>? ScriptTextProvider
+    {
+        get => _scriptTextProvider;
+        set
+        {
+            _scriptTextProvider = value;
+
+            if (IsReady && StatusText == NoScriptSourceStatus)
+            {
+                StatusText = ReadyStatusText;
+            }
+
+            RaiseStateChanged();
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the callback that replaces the script in the host's editor. Invoked only
+    /// when the user accepts a proposed edit — never automatically (D5).
+    /// </summary>
+    /// <remarks>
+    /// Leaving this unset makes proposals review-only: the diff is still shown, but
+    /// <see cref="AcceptEdit"/> reports that no editor is wired up rather than silently doing
+    /// nothing.
+    /// </remarks>
+    public Action<string>? ScriptTextSetter { get; set; }
+
+    /// <summary>
+    /// Gets or sets the factory the controller logs through. <see langword="null"/> — the
+    /// default — disables logging.
+    /// </summary>
+    /// <remarks>
+    /// Also used for the sessions and clients <see cref="Configure"/> builds, so setting this one
+    /// property instruments the whole chain. No prompt, script, response, or API key content is
+    /// ever logged, at any level (D3, D16, D17).
+    /// </remarks>
+    public ILoggerFactory? LoggerFactory
+    {
+        get => _loggerFactory;
+        set
+        {
+            _loggerFactory = value;
+            _logger = value?.CreateLogger(typeof(ScriptChatController)) ?? NullLogger.Instance;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets what the status line says whenever the panel is idle and ready, or
+    /// <see langword="null"/> for a plain <c>Ready.</c>.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Configure"/> sets this to <c>Ready · {provider} · {model}</c>, so the provider
+    /// stays on screen after a turn finishes or another conversation is attached.
+    /// </remarks>
+    public string? ReadyStatus { get; set; }
+
+    /// <summary>
+    /// Gets or sets what is in the input box. A view writes every edit here, and when this
+    /// changes to something it is not already showing, shows it with the caret at the end.
+    /// </summary>
+    [AllowNull]
+    public string InputText
+    {
+        get => _inputText;
+        set => SetField(ref _inputText, value ?? string.Empty);
+    }
+
+    /// <summary>Gets the status line.</summary>
+    public string StatusText
+    {
+        get => _statusText;
+        private set => SetField(ref _statusText, value);
+    }
+
+    /// <summary>
+    /// Gets the conversation as it should be drawn, oldest first. Deciding on an edit replaces
+    /// that turn's entry, and attaching another conversation resets the collection.
+    /// </summary>
+    public ReadOnlyObservableCollection<ChatTranscriptEntry> Transcript { get; }
+
+    /// <summary>Gets a value indicating whether there is a conversation and a script to talk about.</summary>
+    public bool IsReady => _session is not null && ScriptTextProvider is not null;
+
+    /// <summary>Gets a value indicating whether a turn is in flight.</summary>
+    public bool IsSending { get; private set; }
+
+    /// <summary>
+    /// Gets a value indicating whether the input box and send button should be enabled: ready,
+    /// with no turn in flight and no proposal awaiting a decision.
+    /// </summary>
+    public bool CanSend => IsReady && !IsSending && _pendingTurnIndex is null;
+
+    /// <summary>Gets a value indicating whether a proposed edit is waiting to be accepted or rejected.</summary>
+    public bool CanDecide => _pendingTurnIndex is not null;
+
+    private string ReadyStatusText => ReadyStatus ?? "Ready.";
+
+    /// <summary>
+    /// Builds a client and a fresh session from a provider configuration, and attaches it.
+    /// </summary>
+    /// <param name="clientOptions">The provider, key, and model to use.</param>
+    /// <param name="sessionOptions">
+    /// Symbol lookup and orientation blurb for the new session, or <see langword="null"/> for
+    /// defaults.
+    /// </param>
+    /// <remarks>
+    /// <para>
+    /// The conversation starts fresh, because history is not carried across providers (D10).
+    /// A configuration that cannot produce a client leaves the panel unavailable with the
+    /// reason shown, rather than throwing at the caller.
+    /// </para>
+    /// <para>
+    /// The session inherits <see cref="LoggerFactory"/> unless <paramref name="sessionOptions"/>
+    /// names one of its own.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="clientOptions"/> is <see langword="null"/>.</exception>
+    public void Configure(ScriptChatClientOptions clientOptions, ScriptChatSessionOptions? sessionOptions)
+    {
+        ArgumentNullException.ThrowIfNull(clientOptions);
+
+        var options = sessionOptions ?? new ScriptChatSessionOptions();
+        options = options with { LoggerFactory = options.LoggerFactory ?? _loggerFactory };
+
+        IChatClient client;
+        try
+        {
+            client = ScriptChatClientFactory.Create(clientOptions, options.LoggerFactory);
+        }
+        catch (Exception ex)
+        {
+            _logger.PanelConfigurationFailed(ex, clientOptions.Provider);
+            SetUnavailable(ex.Message);
+            return;
+        }
+
+        // Set before attaching, so the session's own status line already carries the provider
+        // rather than being corrected a moment later.
+        ReadyStatus = DescribeReady(clientOptions);
+        AttachSession(new ScriptChatSession(client, options));
+
+        // Only replace the owned client once the new one is in use, so a failure above leaves
+        // the previous configuration working.
+        var previous = _ownedChatClient;
+        _ownedChatClient = client;
+        previous?.Dispose();
+
+        _logger.PanelConfigured(clientOptions.Provider, clientOptions.ModelId);
+    }
+
+    /// <summary>
+    /// Attaches the conversation to drive, replacing whatever was shown before.
+    /// </summary>
+    /// <param name="session">
+    /// The session to drive, or <see langword="null"/> to detach — which is how the panel is
+    /// left when no API key is configured.
+    /// </param>
+    /// <remarks>
+    /// The caller keeps ownership of the session's chat client. Use <see cref="Configure"/> to
+    /// have the controller build and own one instead.
+    /// </remarks>
+    public void AttachSession(ScriptChatSession? session)
+    {
+        _session = session;
+
+        InputText = _recall.Abandon(InputText);
+        ClearTranscript();
+
+        if (session is null)
+        {
+            StatusText = "Not configured.";
+            _logger.SessionDetached();
+        }
+        else
+        {
+            StatusText = ScriptTextProvider is null ? NoScriptSourceStatus : ReadyStatusText;
+
+            var turns = session.Turns;
+            for (var i = 0; i < turns.Count; i++)
+            {
+                _transcript.Add(ChatTranscriptEntry.ForTurn(turns[i], session.GetScriptBaseline(i)));
+
+                if (turns[i].Disposition == EditDisposition.PendingReview)
+                {
+                    // A session can arrive with a proposal from before it was attached here; if
+                    // more than one is somehow still pending, the most recent is the one to
+                    // decide on — the rest are stale by definition.
+                    _pendingTurnIndex = i;
+                }
+            }
+
+            _logger.SessionAttached(
+                turns.Count,
+                ScriptTextProvider is not null,
+                ScriptTextSetter is not null);
+        }
+
+        RaiseStateChanged();
+    }
+
+    /// <summary>
+    /// Shows the panel as unavailable — used when no API key is configured, so the feature
+    /// reads as switched off rather than broken.
+    /// </summary>
+    /// <param name="reason">A short explanation to show the user.</param>
+    public void SetUnavailable(string reason)
+    {
+        // Cleared, so a provider named by an earlier Configure cannot reappear on the status line
+        // of some later session that has nothing to do with it.
+        ReadyStatus = null;
+        AttachSession(null);
+        StatusText = reason;
+        _logger.PanelUnavailable(reason);
+    }
+
+    /// <summary>Removes every entry from the transcript, leaving the conversation itself alone.</summary>
+    public void ClearTranscript()
+    {
+        _transcript.Clear();
+        _pendingTurnIndex = null;
+        RaiseStateChanged();
+    }
+
+    /// <summary>
+    /// Replaces <see cref="InputText"/> with an earlier or later prompt from this conversation;
+    /// past the newest one, whatever the user had typed comes back.
+    /// </summary>
+    /// <param name="direction">Which way to step.</param>
+    /// <returns>
+    /// <see langword="true"/> if the text was replaced; <see langword="false"/> if the key that
+    /// asked should keep its normal meaning.
+    /// </returns>
+    /// <remarks>
+    /// The view decides whether a key press is a recall at all: only an unmodified Up or Down, and
+    /// only with the caret on the first or last line as displayed, so the arrow keys still move
+    /// around inside a longer prompt.
+    /// </remarks>
+    public bool RecallPrompt(PromptRecallDirection direction)
+    {
+        if (_session is null || IsSending)
+        {
+            return false;
+        }
+
+        if (_recall.Step(direction, _session.Turns, InputText) is not { } text)
+        {
+            return false;
+        }
+
+        InputText = text;
+        return true;
+    }
+
+    /// <summary>
+    /// Sends <see cref="InputText"/> as the next turn. Does nothing when it is blank or
+    /// <see cref="CanSend"/> is <see langword="false"/>.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the turn.</param>
+    /// <returns>
+    /// <see langword="true"/> once the turn has ended, whether it was answered or failed;
+    /// <see langword="false"/> if nothing was sent. A view uses it to put focus back in the input
+    /// box only when a turn has just finished.
+    /// </returns>
+    /// <remarks>
+    /// Never throws for a failed turn: the failure is shown in the transcript, and the prompt is
+    /// put back unless the user has typed something else since.
+    /// </remarks>
+    public async Task<bool> SendAsync(CancellationToken cancellationToken = default)
+    {
+        if (IsSending || _session is null || ScriptTextProvider is null || _pendingTurnIndex is not null)
+        {
+            _logger.SendIgnored(
+                IsSending ? "a turn is already in flight"
+                : _session is null ? "no session is attached"
+                : _pendingTurnIndex is not null ? "a proposed edit is still awaiting a decision"
+                : "no ScriptTextProvider is configured");
+            return false;
+        }
+
+        var userMessage = InputText.Trim();
+        if (userMessage.Length == 0)
+        {
+            _logger.SendIgnored("the input box is empty");
+            return false;
+        }
+
+        IsSending = true;
+        InputText = string.Empty;
+        _recall.Reset();
+        RaiseStateChanged();
+        StatusText = "Thinking…";
+
+        // The host may attach a different session while the turn is in flight — switching
+        // targets, or replacing them outright. The reply belongs to the session it was sent on,
+        // which records it either way; the transcript only shows it if that session is still the
+        // one attached.
+        var session = _session;
+        var stopwatch = Stopwatch.StartNew();
+
+        try
+        {
+            // Captured before the call so the diff is against what the model actually saw, even
+            // if the user edits the buffer while the turn is in flight.
+            var script = ScriptTextProvider() ?? string.Empty;
+
+            _logger.SendRequested(userMessage.Length, script.Length);
+
+            _transcript.Add(ChatTranscriptEntry.ForTurn(
+                new ChatTurn { Role = ChatTurnRole.User, Text = userMessage },
+                script));
+
+            var result = await session.SendAsync(userMessage, script, cancellationToken).ConfigureAwait(true);
+
+            _logger.SendCompleted(
+                stopwatch.ElapsedMilliseconds,
+                result.ProposedEdit,
+                result.SymbolsLookedUp.Count);
+
+            if (!ReferenceEquals(session, _session))
+            {
+                return true;
+            }
+
+            ShowReply(session, script);
+            StatusText = ReadyStatusText;
+        }
+        catch (Exception ex)
+        {
+            // The UI is the end of the line for this exception — rethrowing from an event
+            // handler would take the host app down, so it is surfaced and logged instead. The
+            // transcript only gets ex.Message; the log is where the stack trace survives.
+            _logger.SendFailed(ex, stopwatch.ElapsedMilliseconds);
+
+            if (!ReferenceEquals(session, _session))
+            {
+                return true;
+            }
+
+            _transcript.Add(ChatTranscriptEntry.ForFailure($"That turn failed: {ex.Message}"));
+            StatusText = "Last turn failed.";
+
+            // The input was cleared before the call; put the prompt back so a retry is one
+            // keypress, but never over anything the user has typed since.
+            if (InputText.Length == 0)
+            {
+                InputText = userMessage;
+            }
+        }
+        finally
+        {
+            IsSending = false;
+            RaiseStateChanged();
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Hands the pending edit to <see cref="ScriptTextSetter"/> and records it as accepted. If it
+    /// cannot be applied it stays pending, with the reason on the status line.
+    /// </summary>
+    public void AcceptEdit()
+    {
+        if (!TryGetPendingTurn(out var session, out var index, out var turn))
+        {
+            _logger.EditActionIgnored();
+            return;
+        }
+
+        if (ScriptTextSetter is null)
+        {
+            _logger.EditApplyHadNoSetter();
+            StatusText = "No editor is wired up, so the edit could not be applied.";
+            return;
+        }
+
+        if (turn.ProposedHunks is not null && ScriptTextProvider is null)
+        {
+            // A patch applies against a fresh read of the buffer, not the frozen baseline used
+            // to render the diff — unlike a full-script replacement, it genuinely needs a source.
+            _logger.EditApplyHadNoSetter();
+            StatusText = "No script source is configured, so the patch could not be applied.";
+            return;
+        }
+
+        string script;
+
+        try
+        {
+            // A patch is re-applied to the buffer's current contents rather than the frozen
+            // baseline the diff was rendered against, so it fails cleanly here if the buffer has
+            // changed since the proposal was made, instead of silently overwriting an edit the
+            // user made in the meantime (D19).
+            script = turn.ProposedHunks is not null
+                ? ScriptPatchApplier.Apply(ScriptTextProvider!(), turn.ProposedHunks)
+                : turn.ProposedCode!;
+
+            // Models emit bare "\n", which some editors do not treat as a line break. Normalise
+            // here rather than in every host's setter.
+            script = script.ReplaceLineEndings();
+
+            ScriptTextSetter(script);
+        }
+        catch (Exception ex)
+        {
+            // The patch no longer applied, or the host's setter failed — either way the buffer
+            // is in an unknown or unchanged state, so leave the proposal pending rather than
+            // marking it accepted.
+            _logger.EditApplyFailed(ex, index);
+            StatusText = $"Could not apply the edit: {ex.Message}";
+            return;
+        }
+
+        RecordDecision(session, index, turn, EditDisposition.Accepted);
+
+        StatusText = "Edit applied.";
+        _logger.EditAccepted(index, script.Length);
+        EditAccepted?.Invoke(this, new ScriptEditAcceptedEventArgs(script, turn.EditSummary));
+    }
+
+    /// <summary>Records the pending edit as rejected, leaving the script alone.</summary>
+    public void RejectEdit()
+    {
+        if (!TryGetPendingTurn(out var session, out var index, out var turn))
+        {
+            _logger.EditActionIgnored();
+            return;
+        }
+
+        RecordDecision(session, index, turn, EditDisposition.Rejected);
+
+        StatusText = "Edit rejected.";
+        _logger.EditRejected(index);
+    }
+
+    /// <summary>Disposes the chat client <see cref="Configure"/> built, if it built one.</summary>
+    public void Dispose()
+    {
+        _ownedChatClient?.Dispose();
+        _ownedChatClient = null;
+    }
+
+    /// <summary>What the status line says when a provider is configured and nothing is happening.</summary>
+    internal static string DescribeReady(ScriptChatClientOptions options) =>
+        $"Ready · {options.Provider} · {options.ModelId}";
+
+    private void ShowReply(ScriptChatSession session, string script)
+    {
+        var turns = session.Turns;
+        var reply = turns[^1];
+
+        // Switching away and back can replay the conversation after the reply was recorded but
+        // before this continuation ran, in which case it is already on screen.
+        if (!_transcript.Any(entry => ReferenceEquals(entry.Turn, reply)))
+        {
+            _transcript.Add(ChatTranscriptEntry.ForTurn(reply, script));
+        }
+
+        if (reply.Disposition == EditDisposition.PendingReview)
+        {
+            _pendingTurnIndex = turns.Count - 1;
+        }
+    }
+
+    private void RecordDecision(ScriptChatSession session, int index, ChatTurn decided, EditDisposition disposition)
+    {
+        session.SetEditDisposition(index, disposition);
+
+        for (var i = 0; i < _transcript.Count; i++)
+        {
+            if (ReferenceEquals(_transcript[i].Turn, decided))
+            {
+                _transcript[i] = ChatTranscriptEntry.ForTurn(session.Turns[index], session.GetScriptBaseline(index));
+                break;
+            }
+        }
+
+        _pendingTurnIndex = null;
+        RaiseStateChanged();
+    }
+
+    private bool TryGetPendingTurn(
+        [NotNullWhen(true)] out ScriptChatSession? session,
+        out int index,
+        [NotNullWhen(true)] out ChatTurn? turn)
+    {
+        session = _session;
+        index = _pendingTurnIndex ?? -1;
+        turn = null;
+
+        if (session is null || index < 0)
+        {
+            return false;
+        }
+
+        var turns = session.Turns;
+        if (index >= turns.Count
+            || turns[index] is not { Disposition: EditDisposition.PendingReview, HasProposedEdit: true } candidate)
+        {
+            return false;
+        }
+
+        turn = candidate;
+        return true;
+    }
+
+    private void RaiseStateChanged()
+    {
+        OnPropertyChanged(nameof(IsReady));
+        OnPropertyChanged(nameof(IsSending));
+        OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(CanDecide));
+    }
+
+    private void SetField(ref string field, string value, [CallerMemberName] string? propertyName = null)
+    {
+        if (field == value)
+        {
+            return;
+        }
+
+        field = value;
+        OnPropertyChanged(propertyName);
+    }
+
+    private void OnPropertyChanged(string? propertyName) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+}
