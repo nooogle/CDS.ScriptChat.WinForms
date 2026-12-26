@@ -219,7 +219,7 @@ public sealed class ScriptChatSession
             _logger.TurnStarted(turnIndex, userMessage.Length, currentScript.Length, _history.Count);
 
             _history.Add(new ChatMessage(ChatRole.User, userTurn));
-            AddTurn(new ChatTurn(ChatTurnRole.User, userMessage, null, null, EditDisposition.None), currentScript);
+            AddTurn(new ChatTurn { Role = ChatTurnRole.User, Text = userMessage }, currentScript);
 
             var chatOptions = new ChatOptions { Tools = _tools };
             var response = await _chatClient
@@ -248,13 +248,15 @@ public sealed class ScriptChatSession
             var hasProposal = proposal is not null || patchProposal is not null;
 
             AddTurn(
-                new ChatTurn(
-                    ChatTurnRole.Assistant,
-                    text,
-                    proposal?.ProposedCode,
-                    proposal?.Summary ?? patchProposal?.Summary,
-                    hasProposal ? EditDisposition.PendingReview : EditDisposition.None,
-                    patchProposal?.Hunks),
+                new ChatTurn
+                {
+                    Role = ChatTurnRole.Assistant,
+                    Text = text,
+                    ProposedCode = proposal?.ProposedCode,
+                    ProposedHunks = patchProposal?.Hunks,
+                    EditSummary = proposal?.Summary ?? patchProposal?.Summary,
+                    Disposition = hasProposal ? EditDisposition.PendingReview : EditDisposition.None,
+                },
                 currentScript,
                 proposalResultContent);
 
@@ -268,7 +270,13 @@ public sealed class ScriptChatSession
                 response.Usage?.InputTokenCount,
                 response.Usage?.OutputTokenCount);
 
-            return new AssistantTurnResult(text, proposal, [.. _symbolsLookedUp], patchProposal);
+            return new AssistantTurnResult
+            {
+                Text = text,
+                Proposal = proposal,
+                PatchProposal = patchProposal,
+                SymbolsLookedUp = [.. _symbolsLookedUp],
+            };
         }
         catch (OperationCanceledException)
         {

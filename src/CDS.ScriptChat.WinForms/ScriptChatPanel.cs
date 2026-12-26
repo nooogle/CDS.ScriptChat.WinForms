@@ -458,7 +458,7 @@ public partial class ScriptChatPanel : UserControl
         try
         {
             AppendTurnToTranscript(
-                new ChatTurn(ChatTurnRole.User, userMessage, null, null, EditDisposition.None),
+                new ChatTurn { Role = ChatTurnRole.User, Text = userMessage },
                 baselineScript: null);
 
             var result = await session.SendAsync(userMessage, script).ConfigureAwait(true);
@@ -496,7 +496,7 @@ public partial class ScriptChatPanel : UserControl
             }
 
             AppendTurnToTranscript(
-                new ChatTurn(ChatTurnRole.Assistant, $"That turn failed: {ex.Message}", null, null, EditDisposition.None),
+                new ChatTurn { Role = ChatTurnRole.Assistant, Text = $"That turn failed: {ex.Message}" },
                 baselineScript: null);
             SetStatus("Last turn failed.");
 
