@@ -254,6 +254,13 @@ public sealed class ScriptChatSettingsController : INotifyPropertyChanged
     {
         ArgumentNullException.ThrowIfNull(preference);
 
+        // A remembered provider can be one this build does not know, such as a newer version's.
+        // The user has to be able to open the settings to choose another.
+        if (!Enum.IsDefined(preference.Provider))
+        {
+            preference = new ScriptChatProviderPreference(ScriptChatProvider.Claude, null);
+        }
+
         // A key kept only in memory belongs to the provider it was applied for.
         if (preference.Provider != _appliedProvider)
         {
@@ -367,7 +374,11 @@ public sealed class ScriptChatSettingsController : INotifyPropertyChanged
     public void ForgetKey()
     {
         ApiKey = string.Empty;
-        _appliedApiKey = string.Empty;
+
+        if (SelectedProvider == _appliedProvider)
+        {
+            _appliedApiKey = string.Empty;
+        }
 
         if (_keyStore is null)
         {

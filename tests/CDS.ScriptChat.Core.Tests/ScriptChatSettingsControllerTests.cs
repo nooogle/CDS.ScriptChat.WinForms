@@ -188,6 +188,32 @@ public sealed class ScriptChatSettingsControllerTests
     }
 
     [TestMethod]
+    public void ShowApplied_UnknownProvider_ShowsClaudeSoTheUserCanRecover()
+    {
+        var controller = CreateController();
+
+        controller.ShowApplied(new ScriptChatProviderPreference((ScriptChatProvider)99, "some-model"));
+
+        controller.SelectedProvider.Should().Be(ScriptChatProvider.Claude);
+        controller.ModelId.Should().Be(ScriptChatModels.ClaudeDefault);
+    }
+
+    [TestMethod]
+    public void DiscardChanges_AfterForgettingAnotherProvidersKey_KeepsTheAppliedOne()
+    {
+        var controller = CreateController();
+        controller.ApiKey = "claude-key";
+        controller.Apply();
+        controller.SelectedProvider = ScriptChatProvider.OpenAI;
+        controller.ApiKey = "openai-key";
+        controller.ForgetKey();
+
+        controller.DiscardChanges();
+
+        controller.ApiKey.Should().Be("claude-key");
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public void DiscardChanges_AfterTheKeyWasForgotten_DoesNotBringItBack(bool withStore)
