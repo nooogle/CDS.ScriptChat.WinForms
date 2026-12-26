@@ -138,6 +138,56 @@ public sealed class ScriptChatSettingsControllerTests
     }
 
     [TestMethod]
+    public void ShowApplied_BeforeTheKeyStore_ShowsThatProviderAndReadsOnlyItsKey()
+    {
+        var store = new FakeApiKeyStore { [ScriptChatProvider.OpenAI] = "stored" };
+        var controller = CreateController();
+
+        controller.ShowApplied(new ScriptChatProviderPreference(ScriptChatProvider.OpenAI, "remembered-model"));
+        controller.KeyStore = store;
+
+        controller.SelectedProvider.Should().Be(ScriptChatProvider.OpenAI);
+        controller.ModelId.Should().Be("remembered-model");
+        controller.ApiKey.Should().Be("stored");
+        store.Loaded.Should().Equal(ScriptChatProvider.OpenAI);
+    }
+
+    [TestMethod]
+    public void ShowApplied_ThenEditedAndDiscarded_ReturnsToIt()
+    {
+        var controller = CreateController();
+        controller.ShowApplied(new ScriptChatProviderPreference(ScriptChatProvider.OpenAI, "remembered-model"));
+        controller.SelectedProvider = ScriptChatProvider.Claude;
+
+        controller.DiscardChanges();
+
+        controller.SelectedProvider.Should().Be(ScriptChatProvider.OpenAI);
+        controller.ModelId.Should().Be("remembered-model");
+    }
+
+    [TestMethod]
+    public void ShowApplied_NoModelRemembered_ShowsTheProvidersDefault()
+    {
+        var controller = CreateController();
+
+        controller.ShowApplied(new ScriptChatProviderPreference(ScriptChatProvider.OpenAI, null));
+
+        controller.ModelId.Should().Be(ScriptChatModels.DefaultForProvider(ScriptChatProvider.OpenAI));
+    }
+
+    [TestMethod]
+    public void ShowApplied_AnotherProviderWithNoStore_DoesNotCarryTheKeyAcross()
+    {
+        var controller = CreateController();
+        controller.ApiKey = "claude-key";
+        controller.Apply();
+
+        controller.ShowApplied(new ScriptChatProviderPreference(ScriptChatProvider.OpenAI, null));
+
+        controller.HasApiKey.Should().BeFalse();
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public void DiscardChanges_AfterTheKeyWasForgotten_DoesNotBringItBack(bool withStore)

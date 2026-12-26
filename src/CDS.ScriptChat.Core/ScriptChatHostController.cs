@@ -91,6 +91,12 @@ public sealed class ScriptChatHostController : INotifyPropertyChanged, IDisposab
     public IApiKeyStore? ApiKeyStore { get; private set; }
 
     /// <summary>
+    /// Gets the provider and model last configured or remembered, for the settings to open on, or
+    /// <see langword="null"/> if there has been neither.
+    /// </summary>
+    public ScriptChatProviderPreference? CurrentPreference { get; private set; }
+
+    /// <summary>
     /// Gets or sets the factory everything logs through, <see cref="Chat"/> included. Set it
     /// before <see cref="Configure"/> so the client and sessions it builds are instrumented too.
     /// </summary>
@@ -305,6 +311,8 @@ public sealed class ScriptChatHostController : INotifyPropertyChanged, IDisposab
     {
         ArgumentNullException.ThrowIfNull(clientOptions);
 
+        CurrentPreference = new ScriptChatProviderPreference(clientOptions.Provider, clientOptions.ModelId);
+
         IChatClient client;
         try
         {
@@ -404,6 +412,9 @@ public sealed class ScriptChatHostController : INotifyPropertyChanged, IDisposab
         }
 
         var preference = _loadPreference() ?? new ScriptChatProviderPreference(ScriptChatProvider.Claude, null);
+
+        // Before the key is looked for: without one, the settings should still open on this.
+        CurrentPreference = preference;
 
         string? apiKey;
         try

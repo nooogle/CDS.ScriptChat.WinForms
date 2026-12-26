@@ -309,14 +309,20 @@ public partial class ScriptChatHostPanel : UserControl
     {
         if (_settingsForm is null)
         {
-            // LoggerFactory before KeyStore, so the store's own load is logged as well.
-            _settingsForm = new ScriptChatSettingsForm
-            {
-                LoggerFactory = LoggerFactory,
-                KeyStore = ApiKeyStore,
-            };
-
+            _settingsForm = new ScriptChatSettingsForm { LoggerFactory = LoggerFactory };
             _settingsForm.ConfigurationApplied += (_, applied) => _controller.ApplyConfiguration(applied.ClientOptions);
+        }
+
+        if (_controller.CurrentPreference is { } preference)
+        {
+            _settingsForm.ShowApplied(preference);
+        }
+
+        // Last, so that the store is asked only for the key of the provider being shown, and with
+        // logging already in place.
+        if (!ReferenceEquals(_settingsForm.KeyStore, ApiKeyStore))
+        {
+            _settingsForm.KeyStore = ApiKeyStore;
         }
 
         _settingsForm.ShowDialog(this);

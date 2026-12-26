@@ -106,6 +106,14 @@ public partial class ScriptChatSettingsPanel : UserControl
     public ScriptChatClientOptions BuildClientOptions() => Controller.BuildClientOptions();
 
     /// <summary>
+    /// Shows the provider and model already in effect, in place of anything entered. Set
+    /// <see cref="KeyStore"/> after calling this, so that only the key for this provider is read.
+    /// </summary>
+    /// <param name="preference">The provider and model in effect.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="preference"/> is <see langword="null"/>.</exception>
+    public void ShowApplied(ScriptChatProviderPreference preference) => Controller.ShowApplied(preference);
+
+    /// <summary>
     /// Puts back the provider, model and key last applied. A host showing this panel in a
     /// dialogue of its own calls this when the dialogue closes.
     /// </summary>

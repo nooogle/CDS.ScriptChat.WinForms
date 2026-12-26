@@ -185,6 +185,28 @@ public sealed class ScriptChatHostControllerTests
         host.Chat.StatusText.Should().Be(ReadyStatus);
     }
 
+    [TestMethod]
+    public void CurrentPreference_RememberedButNoKey_IsStillTheRememberedOne()
+    {
+        var remembered = new ScriptChatProviderPreference(ScriptChatProvider.OpenAI, "some-model");
+        using var host = CreateHost();
+
+        host.UseStoredKey(new FakeApiKeyStore(), () => remembered, _ => { });
+
+        host.CurrentPreference.Should().Be(remembered);
+    }
+
+    [TestMethod]
+    public void CurrentPreference_FollowsWhatIsConfigured()
+    {
+        using var host = CreateHost();
+        host.CurrentPreference.Should().BeNull();
+
+        host.Configure(Options);
+
+        host.CurrentPreference.Should().Be(new ScriptChatProviderPreference(ScriptChatProvider.Claude, "some-model"));
+    }
+
     private static ScriptChatHostController CreateHost() => new(new ScriptChatController());
 
     private static ScriptChatTarget MakeTarget(string name, List<string>? built = null) => new()

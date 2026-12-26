@@ -240,6 +240,35 @@ public sealed class ScriptChatSettingsController : INotifyPropertyChanged
     }
 
     /// <summary>
+    /// Shows the provider and model already in effect, such as those restored when the
+    /// application started, in place of anything entered. <see cref="DiscardChanges"/> returns to
+    /// them from then on.
+    /// </summary>
+    /// <param name="preference">The provider and model in effect.</param>
+    /// <remarks>
+    /// Call this before setting <see cref="KeyStore"/>, so that only the key for this provider is
+    /// read.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="preference"/> is <see langword="null"/>.</exception>
+    public void ShowApplied(ScriptChatProviderPreference preference)
+    {
+        ArgumentNullException.ThrowIfNull(preference);
+
+        // A key kept only in memory belongs to the provider it was applied for.
+        if (preference.Provider != _appliedProvider)
+        {
+            _appliedApiKey = string.Empty;
+        }
+
+        _appliedProvider = preference.Provider;
+        _appliedModelId = string.IsNullOrWhiteSpace(preference.ModelId)
+            ? ScriptChatModels.DefaultForProvider(preference.Provider)
+            : preference.ModelId;
+
+        DiscardChanges();
+    }
+
+    /// <summary>
     /// Puts back the provider, model and key last applied, or the starting ones if nothing has
     /// been, and abandons any connection test still running. Call it when the user leaves the
     /// settings, so that what they did not apply is not there when they come back.
