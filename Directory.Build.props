@@ -49,7 +49,13 @@
 		     distinct version — which is what stops a local feed consumer picking
 		     up a stale package from the global NuGet cache. -->
 		<MinVerTagPrefix>V</MinVerTagPrefix>
-		<MinVerMinimumMajorMinor>1.0</MinVerMinimumMajorMinor>
+		<MinVerMinimumMajorMinor>2.0</MinVerMinimumMajorMinor>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<!-- Lets the WinForms projects compile on macOS and Linux, so a change to Core that breaks
+		     them shows up there too. They still only run on Windows. -->
+		<EnableWindowsTargeting>true</EnableWindowsTargeting>
 	</PropertyGroup>
 
 	<ItemGroup>
