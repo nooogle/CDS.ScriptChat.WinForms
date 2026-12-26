@@ -28,19 +28,17 @@ public partial class ScriptChatPanel : UserControl
     private static readonly Color s_addedBackColour = Color.FromArgb(223, 245, 226);
     private static readonly Color s_removedBackColour = Color.FromArgb(255, 226, 226);
 
-    private readonly ScriptChatController _controller = new();
-
     /// <summary>Initialises a new instance of the <see cref="ScriptChatPanel"/> class.</summary>
     public ScriptChatPanel()
     {
         InitializeComponent();
 
-        _inputTextBox.TextChanged += (_, _) => _controller.InputText = _inputTextBox.Text;
-        _controller.PropertyChanged += OnControllerPropertyChanged;
-        _controller.EditAccepted += OnControllerEditAccepted;
-        ((INotifyCollectionChanged)_controller.Transcript).CollectionChanged += OnTranscriptChanged;
+        _inputTextBox.TextChanged += (_, _) => Controller.InputText = _inputTextBox.Text;
+        Controller.PropertyChanged += OnControllerPropertyChanged;
+        Controller.EditAccepted += OnControllerEditAccepted;
+        ((INotifyCollectionChanged)Controller.Transcript).CollectionChanged += OnTranscriptChanged;
 
-        _statusLabel.Text = _controller.StatusText;
+        _statusLabel.Text = Controller.StatusText;
         UpdateEnabledState();
     }
 
@@ -58,8 +56,8 @@ public partial class ScriptChatPanel : UserControl
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Func<string>? ScriptTextProvider
     {
-        get => _controller.ScriptTextProvider;
-        set => _controller.ScriptTextProvider = value;
+        get => Controller.ScriptTextProvider;
+        set => Controller.ScriptTextProvider = value;
     }
 
     /// <summary>
@@ -74,8 +72,8 @@ public partial class ScriptChatPanel : UserControl
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public Action<string>? ScriptTextSetter
     {
-        get => _controller.ScriptTextSetter;
-        set => _controller.ScriptTextSetter = value;
+        get => Controller.ScriptTextSetter;
+        set => Controller.ScriptTextSetter = value;
     }
 
     /// <summary>
@@ -97,13 +95,13 @@ public partial class ScriptChatPanel : UserControl
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public ILoggerFactory? LoggerFactory
     {
-        get => _controller.LoggerFactory;
-        set => _controller.LoggerFactory = value;
+        get => Controller.LoggerFactory;
+        set => Controller.LoggerFactory = value;
     }
 
     /// <summary>Gets a value indicating whether the panel is ready to send a turn.</summary>
     [Browsable(false)]
-    public bool IsReady => _controller.IsReady;
+    public bool IsReady => Controller.IsReady;
 
     /// <summary>
     /// Gets or sets what the status line says whenever the panel is idle and ready, or
@@ -117,9 +115,12 @@ public partial class ScriptChatPanel : UserControl
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string? ReadyStatus
     {
-        get => _controller.ReadyStatus;
-        set => _controller.ReadyStatus = value;
+        get => Controller.ReadyStatus;
+        set => Controller.ReadyStatus = value;
     }
+
+    /// <summary>Gets what this panel is a view over, so that <see cref="ScriptChatHostPanel"/> can drive it.</summary>
+    internal ScriptChatController Controller { get; } = new();
 
     /// <summary>
     /// Builds a client and a fresh session from a provider configuration, and attaches it.
@@ -145,7 +146,7 @@ public partial class ScriptChatPanel : UserControl
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="clientOptions"/> is <see langword="null"/>.</exception>
     public void Configure(ScriptChatClientOptions clientOptions, ScriptChatSessionOptions? sessionOptions = null) =>
-        _controller.Configure(clientOptions, sessionOptions);
+        Controller.Configure(clientOptions, sessionOptions);
 
     /// <summary>
     /// Attaches the conversation this panel drives, clearing whatever was shown before.
@@ -158,17 +159,17 @@ public partial class ScriptChatPanel : UserControl
     /// The caller keeps ownership of the session's chat client. Use <see cref="Configure"/> to
     /// have the panel build and own one instead.
     /// </remarks>
-    public void AttachSession(ScriptChatSession? session) => _controller.AttachSession(session);
+    public void AttachSession(ScriptChatSession? session) => Controller.AttachSession(session);
 
     /// <summary>
     /// Shows the panel as unavailable — used when no API key is configured, so the feature
     /// reads as switched off rather than broken.
     /// </summary>
     /// <param name="reason">A short explanation to show the user.</param>
-    public void SetUnavailable(string reason) => _controller.SetUnavailable(reason);
+    public void SetUnavailable(string reason) => Controller.SetUnavailable(reason);
 
     /// <summary>Removes every turn from the transcript.</summary>
-    public void ClearTranscript() => _controller.ClearTranscript();
+    public void ClearTranscript() => Controller.ClearTranscript();
 
     /// <summary>
     /// Handles Up and Down in the input box: steps through this conversation's earlier prompts,
@@ -188,12 +189,12 @@ public partial class ScriptChatPanel : UserControl
 
         var older = keyData == Keys.Up;
         return IsCaretOnEdgeLine(first: older)
-            && _controller.RecallPrompt(older ? PromptRecallDirection.Older : PromptRecallDirection.Newer);
+            && Controller.RecallPrompt(older ? PromptRecallDirection.Older : PromptRecallDirection.Newer);
     }
 
     internal async Task SendCurrentInputAsync()
     {
-        if (await _controller.SendAsync().ConfigureAwait(true))
+        if (await Controller.SendAsync().ConfigureAwait(true))
         {
             // Whether this was sent with Enter or a click on Send, hand focus straight back so
             // the next message can be typed immediately.
@@ -226,9 +227,9 @@ public partial class ScriptChatPanel : UserControl
         await SendCurrentInputAsync().ConfigureAwait(true);
     }
 
-    private void OnAcceptButtonClick(object? sender, EventArgs e) => _controller.AcceptEdit();
+    private void OnAcceptButtonClick(object? sender, EventArgs e) => Controller.AcceptEdit();
 
-    private void OnRejectButtonClick(object? sender, EventArgs e) => _controller.RejectEdit();
+    private void OnRejectButtonClick(object? sender, EventArgs e) => Controller.RejectEdit();
 
     private void OnControllerEditAccepted(object? sender, ScriptEditAcceptedEventArgs e) =>
         EditAccepted?.Invoke(this, e);
@@ -242,7 +243,7 @@ public partial class ScriptChatPanel : UserControl
                 break;
 
             case nameof(ScriptChatController.StatusText):
-                _statusLabel.Text = _controller.StatusText;
+                _statusLabel.Text = Controller.StatusText;
                 break;
 
             case nameof(ScriptChatController.CanSend):
@@ -290,12 +291,12 @@ public partial class ScriptChatPanel : UserControl
     {
         // Already showing it means the change came from the user typing, and moving the caret
         // would fight them.
-        if (_inputTextBox.Text == _controller.InputText)
+        if (_inputTextBox.Text == Controller.InputText)
         {
             return;
         }
 
-        _inputTextBox.Text = _controller.InputText;
+        _inputTextBox.Text = Controller.InputText;
         _inputTextBox.SelectionStart = _inputTextBox.TextLength;
         _inputTextBox.ScrollToCaret();
     }
@@ -346,9 +347,9 @@ public partial class ScriptChatPanel : UserControl
 
     private void UpdateEnabledState()
     {
-        _sendButton.Enabled = _controller.CanSend;
-        _inputTextBox.Enabled = _controller.CanSend;
-        _acceptButton.Enabled = _controller.CanDecide;
-        _rejectButton.Enabled = _controller.CanDecide;
+        _sendButton.Enabled = Controller.CanSend;
+        _inputTextBox.Enabled = Controller.CanSend;
+        _acceptButton.Enabled = Controller.CanDecide;
+        _rejectButton.Enabled = Controller.CanDecide;
     }
 }

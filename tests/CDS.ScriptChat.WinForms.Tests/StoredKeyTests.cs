@@ -145,6 +145,25 @@ public sealed class StoredKeyTests
             .Should().Throw<ArgumentException>();
     }
 
+    [TestMethod]
+    public void UseStoredKey_RestoringThrows_StillOpensTheSettingsOnRequest()
+    {
+        using var panel = new ScriptChatHostPanel();
+        panel.SetTargets(MakeTarget());
+        var store = new FakeApiKeyStore { LoadThrows = new NotSupportedException("no store here") };
+
+        var act = () => panel.UseStoredKey(store, () => null, _ => { });
+
+        act.Should().Throw<NotSupportedException>();
+        HasSettingsHandler(panel).Should().BeTrue("the user needs the settings to recover");
+    }
+
+    // Read by reflection because raising the event would open a modal dialogue.
+    private static bool HasSettingsHandler(ScriptChatHostPanel panel) =>
+        typeof(ScriptChatHostPanel)
+            .GetField("SettingsRequested", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(panel) is not null;
+
     private static Label FindStatus(Control root) =>
         root.Controls.Find("_statusLabel", searchAllChildren: true).OfType<Label>().Single();
 }

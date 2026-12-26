@@ -2,7 +2,6 @@ using System.ComponentModel;
 
 using CDS.ScriptChat.Core;
 
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
 namespace CDS.ScriptChat.WinForms;
@@ -20,15 +19,19 @@ namespace CDS.ScriptChat.WinForms;
 /// history and switching back and forth loses nothing.
 /// </para>
 /// <para>
-/// Every target shares a single <see cref="IChatClient"/>, which this panel owns and disposes.
-/// The client is stateless between calls; all the conversation state lives in the sessions.
+/// Only drawing and the settings dialogue are handled here. Which conversation is showing, and
+/// the client they all share, are <see cref="ScriptChatHostController"/>'s job (D28).
 /// </para>
 /// </remarks>
 public partial class ScriptChatHostPanel : UserControl
 {
-    private TargetState[] _targets = [];
-    private IChatClient? _chatClient;
-    private ILoggerFactory? _loggerFactory;
+    private readonly ScriptChatHostController _controller;
+
+    /// <summary>
+    /// Set while the selector is being refilled, whose selection changes on the way through are
+    /// not the user's.
+    /// </summary>
+    private bool _showingControllerState;
 
     /// <summary>
     /// The settings dialogue <see cref="UseStoredKey(string)"/> owns, created on first use and
@@ -38,23 +41,16 @@ public partial class ScriptChatHostPanel : UserControl
     /// </summary>
     private ScriptChatSettingsForm? _settingsForm;
 
-    private Func<ScriptChatProviderPreference?>? _loadPreference;
-    private Action<ScriptChatProviderPreference>? _savePreference;
-
-    /// <summary>
-    /// Why the feature is switched off, or <see langword="null"/> when it is configured. Held so
-    /// that switching target re-shows the reason rather than silently reverting to "Not
-    /// configured."
-    /// </summary>
-    private string? _unavailableReason;
-
     /// <summary>Initialises a new instance of the <see cref="ScriptChatHostPanel"/> class.</summary>
     public ScriptChatHostPanel()
     {
         InitializeComponent();
 
-        _targetSelector.SelectedIndexChanged += (_, _) => ShowSelectedTarget();
-        _newConversationButton.Click += (_, _) => StartNewConversation();
+        _controller = new ScriptChatHostController(_chatPanel.Controller);
+        _controller.PropertyChanged += OnControllerPropertyChanged;
+
+        _targetSelector.SelectedIndexChanged += OnTargetSelected;
+        _newConversationButton.Click += (_, _) => _controller.StartNewConversation();
         _settingsButton.Click += (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty);
     }
 
@@ -78,12 +74,8 @@ public partial class ScriptChatHostPanel : UserControl
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public ILoggerFactory? LoggerFactory
     {
-        get => _loggerFactory;
-        set
-        {
-            _loggerFactory = value;
-            _chatPanel.LoggerFactory = value;
-        }
+        get => _controller.LoggerFactory;
+        set => _controller.LoggerFactory = value;
     }
 
     /// <summary>
@@ -92,7 +84,7 @@ public partial class ScriptChatHostPanel : UserControl
     /// </summary>
     [Browsable(false)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-    public IApiKeyStore? ApiKeyStore { get; private set; }
+    public IApiKeyStore? ApiKeyStore => _controller.ApiKeyStore;
 
     /// <summary>
     /// Takes over the whole API-key story: loads the user's stored key on startup, opens the
@@ -124,8 +116,9 @@ public partial class ScriptChatHostPanel : UserControl
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(applicationName);
 
-        var file = ProviderPreferenceFile.ForApplication(applicationName);
-        UseStoredKey(applicationName, file.Load, file.Save);
+        var keyStore = CreateDefaultKeyStore(applicationName);
+        ShowOwnSettingsWhenRequested();
+        _controller.UseStoredKey(keyStore, applicationName);
     }
 
     /// <summary>
@@ -150,12 +143,7 @@ public partial class ScriptChatHostPanel : UserControl
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(applicationName);
 
-        UseStoredKey(
-            DpapiApiKeyStore.ForApplication(
-                applicationName,
-                _loggerFactory?.CreateLogger(typeof(DpapiApiKeyStore))),
-            loadPreference,
-            savePreference);
+        UseStoredKey(CreateDefaultKeyStore(applicationName), loadPreference, savePreference);
     }
 
     /// <summary>
@@ -181,23 +169,9 @@ public partial class ScriptChatHostPanel : UserControl
         ArgumentNullException.ThrowIfNull(loadPreference);
         ArgumentNullException.ThrowIfNull(savePreference);
 
-        _loadPreference = loadPreference;
-        _savePreference = savePreference;
-        ApiKeyStore = keyStore;
-
-        // Unsubscribed first so calling this twice — a host reconfiguring, or a test — does not
-        // open two dialogues on one click.
-        SettingsRequested -= OnStoredKeySettingsRequested;
-        SettingsRequested += OnStoredKeySettingsRequested;
-
-        RestoreStoredConfiguration();
+        ShowOwnSettingsWhenRequested();
+        _controller.UseStoredKey(keyStore, loadPreference, savePreference);
     }
-
-    /// <summary>Gets the target the selector is currently on.</summary>
-    private TargetState? SelectedState =>
-        _targetSelector.SelectedIndex is var index && index >= 0 && index < _targets.Length
-            ? _targets[index]
-            : null;
 
     /// <summary>
     /// Tells the panel which scripts it can talk about, replacing any already added.
@@ -211,17 +185,7 @@ public partial class ScriptChatHostPanel : UserControl
     /// <param name="targets">The targets to offer, in the order they appear in the selector.</param>
     /// <exception cref="ArgumentNullException"><paramref name="targets"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="targets"/> is empty.</exception>
-    public void SetTargets(params ScriptChatTarget[] targets)
-    {
-        ArgumentNullException.ThrowIfNull(targets);
-        if (targets.Length == 0)
-        {
-            throw new ArgumentException("At least one target is required.", nameof(targets));
-        }
-
-        _targets = [.. targets.Select(target => new TargetState(target) { Session = CreateSession(target) })];
-        RebuildSelector(selectedIndex: 0);
-    }
+    public void SetTargets(params ScriptChatTarget[] targets) => _controller.SetTargets(targets);
 
     /// <summary>
     /// Adds one script for the assistant to talk about, wiring its symbol lookup and orientation
@@ -271,17 +235,7 @@ public partial class ScriptChatHostPanel : UserControl
         Type api,
         params Type[] additionalTypes)
     {
-        // Checked here as well as in the overload below, so a blank name is reported against
-        // this method's own parameter rather than surfacing from the orientation lookup.
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentNullException.ThrowIfNull(api);
-        ArgumentNullException.ThrowIfNull(additionalTypes);
-
-        // Built once, not per conversation: the orientation and the reachable API are fixed for
-        // the lifetime of the host, and rebuilding would discard the deferred compilation.
-        var options = ScriptChatSessionOptions.ForHostApi(api, name, _loggerFactory, additionalTypes);
-
-        AddScript(name, read, write, () => options);
+        _controller.AddScript(name, read, write, api, additionalTypes);
     }
 
     /// <summary>
@@ -304,48 +258,7 @@ public partial class ScriptChatHostPanel : UserControl
         Action<string> write,
         Func<ScriptChatSessionOptions> createSessionOptions)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        ArgumentNullException.ThrowIfNull(read);
-        ArgumentNullException.ThrowIfNull(write);
-        ArgumentNullException.ThrowIfNull(createSessionOptions);
-
-        var state = new TargetState(new ScriptChatTarget
-        {
-            DisplayName = name,
-            ScriptTextProvider = read,
-            ScriptTextSetter = write,
-            CreateSessionOptions = createSessionOptions,
-        });
-
-        // A script added after the panel is already configured gets a conversation immediately,
-        // so a host is free to call AddScript and UseStoredKey in either order.
-        state.Session = CreateSession(state.Target);
-
-        var wasEmpty = _targets.Length == 0;
-        _targets = [.. _targets, state];
-
-        RebuildSelector(selectedIndex: wasEmpty ? 0 : _targetSelector.SelectedIndex);
-    }
-
-    /// <summary>Repopulates the selector from <see cref="_targets"/> and re-renders.</summary>
-    private void RebuildSelector(int selectedIndex)
-    {
-        _targetSelector.BeginUpdate();
-        _targetSelector.Items.Clear();
-        foreach (var state in _targets)
-        {
-            _targetSelector.Items.Add(state.Target.DisplayName);
-        }
-
-        _targetSelector.EndUpdate();
-
-        // Driven explicitly rather than relying on SelectedIndexChanged, so the first render
-        // does not depend on exactly when the combo box chooses to raise it.
-        _targetSelector.SelectedIndex = _targets.Length == 0
-            ? -1
-            : Math.Clamp(selectedIndex, 0, _targets.Length - 1);
-
-        ShowSelectedTarget();
+        _controller.AddScript(name, read, write, createSessionOptions);
     }
 
     /// <summary>
@@ -360,34 +273,7 @@ public partial class ScriptChatHostPanel : UserControl
     /// <c>Configure</c> has.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="clientOptions"/> is <see langword="null"/>.</exception>
-    public void Configure(ScriptChatClientOptions clientOptions)
-    {
-        ArgumentNullException.ThrowIfNull(clientOptions);
-
-        IChatClient client;
-        try
-        {
-            client = ScriptChatClientFactory.Create(clientOptions, _loggerFactory);
-        }
-        catch (Exception exception)
-        {
-            SetUnavailable($"That configuration could not be used: {exception.Message}");
-            return;
-        }
-
-        // Only replace the client once the new one is in hand.
-        var previous = _chatClient;
-        _chatClient = client;
-        previous?.Dispose();
-
-        // This panel builds the client itself, so the inner panel's own Configure — which is what
-        // normally puts the provider on the status line — never runs. Without this a host-panel
-        // user could not see which provider was live, only "Ready."
-        _chatPanel.ReadyStatus = $"Ready · {clientOptions.Provider} · {clientOptions.ModelId}";
-
-        _unavailableReason = null;
-        RestartConversations();
-    }
+    public void Configure(ScriptChatClientOptions clientOptions) => _controller.Configure(clientOptions);
 
     /// <summary>
     /// Restarts every target's conversation from scratch. Call this whenever the open document
@@ -395,83 +281,27 @@ public partial class ScriptChatHostPanel : UserControl
     /// counterpart-script snapshot, and its whole history, belong to whichever document was open
     /// when it started.
     /// </summary>
-    public void RestartConversations()
-    {
-        if (_chatClient is null)
-        {
-            return;
-        }
-
-        foreach (var state in _targets)
-        {
-            state.Session = CreateSession(state.Target);
-        }
-
-        ShowSelectedTarget();
-    }
+    public void RestartConversations() => _controller.RestartConversations();
 
     /// <summary>
     /// Switches the feature off, showing why. Used when no API key is configured, so the panel
     /// reads as unconfigured rather than broken.
     /// </summary>
     /// <param name="reason">A short explanation to show the user.</param>
-    public void SetUnavailable(string reason)
+    public void SetUnavailable(string reason) => _controller.SetUnavailable(reason);
+
+    private DpapiApiKeyStore CreateDefaultKeyStore(string applicationName) =>
+        DpapiApiKeyStore.ForApplication(applicationName, LoggerFactory?.CreateLogger(typeof(DpapiApiKeyStore)));
+
+    private void ShowOwnSettingsWhenRequested()
     {
-        _unavailableReason = reason;
-        foreach (var state in _targets)
-        {
-            state.Session = null;
-        }
-
-        var previous = _chatClient;
-        _chatClient = null;
-        previous?.Dispose();
-
-        ShowSelectedTarget();
-    }
-
-    /// <summary>
-    /// Configures the panel from the stored key for the remembered provider, or switches it off
-    /// with a pointer at the settings dialogue when there is no usable key.
-    /// </summary>
-    private void RestoreStoredConfiguration()
-    {
-        if (ApiKeyStore is null || _loadPreference is null)
-        {
-            return;
-        }
-
-        var preference = _loadPreference() ?? new ScriptChatProviderPreference(ScriptChatProvider.Claude, null);
-
-        string? apiKey;
-        try
-        {
-            apiKey = ApiKeyStore.Load(preference.Provider);
-        }
-        catch (Exception exception) when (exception is IOException
-            or UnauthorizedAccessException
-            or System.Security.Cryptography.CryptographicException)
-        {
-            // A key file that exists but cannot be read is worth saying out loud: silently
-            // prompting for a key the user believes they already entered is baffling.
-            SetUnavailable("The stored API key could not be read. Choose Settings… to enter it again.");
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(apiKey))
-        {
-            SetUnavailable("No API key yet. Choose Settings… to enter your own.");
-            return;
-        }
-
-        Configure(new ScriptChatClientOptions
-        {
-            Provider = preference.Provider,
-            ApiKey = apiKey,
-            ModelId = string.IsNullOrWhiteSpace(preference.ModelId)
-                ? ScriptChatModels.DefaultForProvider(preference.Provider)
-                : preference.ModelId,
-        });
+        // Called before the stored key is loaded, so that if a host's store or delegate throws the
+        // user can still open the settings and recover.
+        //
+        // Unsubscribed first so calling UseStoredKey twice — a host reconfiguring, or a test —
+        // does not open two dialogues on one click.
+        SettingsRequested -= OnStoredKeySettingsRequested;
+        SettingsRequested += OnStoredKeySettingsRequested;
     }
 
     /// <summary>Opens the settings dialogue this panel owns, creating it on first use.</summary>
@@ -482,82 +312,63 @@ public partial class ScriptChatHostPanel : UserControl
             // LoggerFactory before KeyStore, so the store's own load is logged as well.
             _settingsForm = new ScriptChatSettingsForm
             {
-                LoggerFactory = _loggerFactory,
+                LoggerFactory = LoggerFactory,
                 KeyStore = ApiKeyStore,
             };
 
-            _settingsForm.ConfigurationApplied += OnStoredKeyConfigurationApplied;
+            _settingsForm.ConfigurationApplied += (_, applied) => _controller.ApplyConfiguration(applied.ClientOptions);
         }
 
         _settingsForm.ShowDialog(this);
     }
 
-    private void OnStoredKeyConfigurationApplied(object? sender, ScriptChatConfigurationEventArgs e)
+    private void OnTargetSelected(object? sender, EventArgs e)
     {
-        // Provider and model only. The key stays in the store the settings panel wrote it to,
-        // and never passes through the preference delegates (D3).
-        _savePreference?.Invoke(
-            new ScriptChatProviderPreference(e.ClientOptions.Provider, e.ClientOptions.ModelId));
-
-        Configure(e.ClientOptions);
+        if (!_showingControllerState)
+        {
+            _controller.SelectedTargetIndex = _targetSelector.SelectedIndex;
+        }
     }
 
-    /// <summary>
-    /// Discards the selected target's conversation and starts another. Also the way to refresh
-    /// the context a session was built with — the counterpart script's snapshot is taken when the
-    /// session is created, so a conversation started before another target's script was written
-    /// would otherwise never see it.
-    /// </summary>
-    private void StartNewConversation()
+    private void OnControllerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (_chatClient is null || SelectedState is not { } state)
+        switch (e.PropertyName)
         {
-            return;
-        }
+            case nameof(ScriptChatHostController.Targets):
+                ShowTargets();
+                break;
 
-        state.Session = CreateSession(state.Target);
-        ShowSelectedTarget();
+            // Never refills the list: the user may have it open, and replacing the items under
+            // them leaves the selector naming a different script from the one being talked about.
+            case nameof(ScriptChatHostController.SelectedTargetIndex)
+                when _targetSelector.SelectedIndex != _controller.SelectedTargetIndex:
+                _targetSelector.SelectedIndex = _controller.SelectedTargetIndex;
+                break;
+
+            case nameof(ScriptChatHostController.CanStartNewConversation):
+                _newConversationButton.Enabled = _controller.CanStartNewConversation;
+                break;
+        }
     }
 
-    private ScriptChatSession? CreateSession(ScriptChatTarget target)
+    private void ShowTargets()
     {
-        if (_chatClient is null)
+        _showingControllerState = true;
+        _targetSelector.BeginUpdate();
+        try
         {
-            return null;
+            _targetSelector.Items.Clear();
+            foreach (var target in _controller.Targets)
+            {
+                _targetSelector.Items.Add(target.DisplayName);
+            }
+
+            _targetSelector.SelectedIndex = _controller.SelectedTargetIndex;
         }
-
-        var options = target.CreateSessionOptions();
-        return new ScriptChatSession(_chatClient, options with { LoggerFactory = options.LoggerFactory ?? _loggerFactory });
-    }
-
-    /// <summary>
-    /// Points the chat panel at the selected target's script and conversation.
-    /// </summary>
-    private void ShowSelectedTarget()
-    {
-        var state = SelectedState;
-
-        // Before AttachSession/SetUnavailable, which report whether they have a script to work with.
-        _chatPanel.ScriptTextProvider = state?.Target.ScriptTextProvider;
-        _chatPanel.ScriptTextSetter = state?.Target.ScriptTextSetter;
-
-        if (_unavailableReason is not null)
+        finally
         {
-            _chatPanel.SetUnavailable(_unavailableReason);
+            _targetSelector.EndUpdate();
+            _showingControllerState = false;
         }
-        else
-        {
-            _chatPanel.AttachSession(state?.Session);
-        }
-
-        _newConversationButton.Enabled = state?.Session is not null;
-    }
-
-    /// <summary>A target together with the conversation it currently has, if any.</summary>
-    private sealed class TargetState(ScriptChatTarget target)
-    {
-        public ScriptChatTarget Target { get; } = target;
-
-        public ScriptChatSession? Session { get; set; }
     }
 }

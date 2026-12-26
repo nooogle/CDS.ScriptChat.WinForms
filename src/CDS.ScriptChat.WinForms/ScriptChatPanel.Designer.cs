@@ -19,10 +19,10 @@ partial class ScriptChatPanel
 
             // Detached first: a turn still in flight finishes against the controller, and must not
             // reach controls that are gone.
-            _controller.PropertyChanged -= OnControllerPropertyChanged;
-            _controller.EditAccepted -= OnControllerEditAccepted;
-            ((System.Collections.Specialized.INotifyCollectionChanged)_controller.Transcript).CollectionChanged -= OnTranscriptChanged;
-            _controller.Dispose();
+            Controller.PropertyChanged -= OnControllerPropertyChanged;
+            Controller.EditAccepted -= OnControllerEditAccepted;
+            ((System.Collections.Specialized.INotifyCollectionChanged)Controller.Transcript).CollectionChanged -= OnTranscriptChanged;
+            Controller.Dispose();
         }
 
         base.Dispose(disposing);
