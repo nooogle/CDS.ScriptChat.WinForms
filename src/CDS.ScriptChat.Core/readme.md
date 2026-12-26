@@ -32,6 +32,12 @@ What it gives you:
 - `ISymbolLookupProvider` — still the hook by which a host with its own symbol
   engine answers instead. `lookup_symbol` is offered to the model only when
   something can actually answer it.
+- `ScriptChatController`, `ScriptChatHostController` and
+  `ScriptChatSettingsController` — everything a chat panel does apart from
+  drawing it, for building your own UI. They raise `INotifyPropertyChanged` and
+  expose the transcript as an observable collection. Use them from the UI thread.
+- `IApiKeyStore` / `DpapiApiKeyStore` — per-user API key storage. The DPAPI one
+  is Windows only.
 - `ScriptChatTarget` — describes one of a host's scripts (name, read/write
   delegates, session-options factory) for `CDS.ScriptChat.WinForms`'s
   `ScriptChatHostPanel` to drive a conversation per script.
@@ -43,8 +49,8 @@ What it gives you:
 
 For a ready-made WinForms UI on top of this, see **CDS.ScriptChat.WinForms**.
 
-**Bring your own key.** The library never stores, logs or transmits an API key
-anywhere except the provider SDK call itself.
+**Bring your own key.** A key is stored only if you supply an `IApiKeyStore`, and
+is never logged or transmitted anywhere except the provider SDK call itself.
 
 MIT licensed.
 

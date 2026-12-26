@@ -19,6 +19,8 @@ and Fable.
 
 - **Next: Avalonia panel, then images** (planned 2026-12-24, D26–D30). See
   "Milestones 3–7" below for the order and the open questions.
+- **Milestone 4** (shared behaviour in Core) — **code complete** (2026-12-26), D31. Not
+  published: 2.0 waits for milestone 5 to prove the API.
 - **Milestone 3** (rename to `CDS.ScriptChat`) — **complete** (2026-12-25).
 - **Scope was narrowed on 2026-08-24 (D21): C# script chat, nothing else.**
   *(Relaxed for images only on 2026-12-24 — D27.)*
@@ -228,6 +230,8 @@ app can use whichever fits its own project layout better.
 | D29 | **The first Avalonia release supports saved API keys on Windows and macOS** (2026-12-24). Windows keeps DPAPI with the same file location and entropy, so a ported app still finds its users' existing keys. macOS uses Keychain through its native API, never the `security` command-line tool, because a key passed as an argument can be visible to other processes (D3). Linux has no built-in store: the host supplies an `IApiKeyStore`, or the key lasts for the session. |
 | D30 | **Images follow the same rules as scripts** (2026-12-24). They are content, so never logged, cached or written to disk by the library (D17); logs may carry only counts, byte lengths and media types. A generated image reaches the host only when the user chooses to use it, through a host-supplied callback (D5 in spirit). Generation has its own provider and key configuration, because the chat provider may not offer it, and is advertised to the model only when configured (D20). Core supports images for every panel; Avalonia gets the UI first, and WinForms when a host asks. |
 
+| D31 | **The shared behaviour is three public controllers in Core: `ScriptChatController`, `ScriptChatHostController` and `ScriptChatSettingsController`** (2026-12-26). They use plain `INotifyPropertyChanged` and an observable transcript, with no MVVM package. Public rather than internal because the packages can be installed at different versions, and a UI package that relied on Core's internals would then fail at run time; `InternalsVisibleTo` is for test projects only. Supporting decisions: **the view keeps whatever depends on the control** — which key press is a recall, whether the caret is on the first or last displayed line, focus, colours. **A decision on an edit replaces its transcript entry**; the WinForms view, which can only append (D18), draws that as a follow-up line. **Controllers resume on the caller's synchronisation context**, the one exception to `ConfigureAwait(false)` in Core. **`DpapiApiKeyStore` is in Core** and takes the `ProtectedData` package, so that both UI packages share it. **`IApiKeyStore` stays synchronous**, accepting that a macOS Keychain prompt may block the UI while it is open. |
+
 ## Logging
 
 Added after milestone 1's first end-to-end run, because a turn that "didn't obviously
@@ -236,8 +240,8 @@ first to stop the test host defaulting to `Trace`, then — on the reasonable ob
 default is just a lever something else could pull — to remove content-bearing logging from
 the library outright rather than gate it.
 
-Message templates and event IDs live in one file per assembly — `ScriptChatLog` in Core,
-`ScriptChatWinFormsLog` in WinForms — as source-generated `[LoggerMessage]` methods, so
+Message templates and event IDs live in one file, `ScriptChatLog` in Core (the WinForms ones
+moved there with D31, keeping their IDs), as source-generated `[LoggerMessage]` methods, so
 IDs are stable and a log can be filtered by ID rather than by matching on prose. ID bands:
 
 | Band | Area |
@@ -245,9 +249,9 @@ IDs are stable and a log can be filtered by ID rather than by matching on prose.
 | 1000–1099 | `ScriptChatSession` — turns, tool calls, proposals, reset |
 | 1100–1199 | `ScriptChatClientFactory` — client construction and rejected options |
 | 1200–1299 | `HostOrientationResolver` — which of D12's two sources won |
-| 2000–2099 | `ScriptChatPanel` — configure, send, accept/reject |
-| 2100–2199 | `ScriptChatSettingsPanel` — provider changes, apply, connection test, model list fetch |
-| 2200–2299 | `DpapiApiKeyStore` — load, save, clear |
+| 2000–2099 | `ScriptChatController` — configure, send, accept/reject |
+| 2100–2199 | `ScriptChatSettingsController` — provider changes, apply, connection test, model list fetch |
+| 2200–2299 | Key storage — load, save, clear, and any store's failures |
 
 Six event IDs (1002, 1011, 1013, 1023, 1031, 1203) were content-bearing `Trace` messages and
 have been retired, not reused — a log captured before 2026-08-14 may reference them; nothing
@@ -277,7 +281,7 @@ What's actually in place now:
 - **Every content-bearing `[LoggerMessage]` this library ever defined has been deleted**, not
   demoted — `SystemPromptContent`, `TurnRequestContent`, `TurnResponseContent`,
   `SymbolLookupContent`, `EditProposalContent`, `OrientationContent`. There is no message left
-  anywhere in `ScriptChatLog` or `ScriptChatWinFormsLog` that carries a prompt, script,
+  anywhere in `ScriptChatLog` that carries a prompt, script,
   response, summary, symbol signature, or the orientation blurb, at any level.
 - **`ScriptChatSession` wraps every `ILoggerFactory` it's given in
   `TraceSuppressingLoggerFactory`** before using it for anything — its own logger, and the
@@ -444,6 +448,10 @@ in `CDS.ImageDisplay.Avalonia`, whose image panel that app will use:
 - **Done when** the WinForms panels behave as before, with the existing tests passing
   apart from namespace and wiring changes. Local pre-release packages only: 2.0 is not
   published until milestone 5 has proved the API.
+- **Status: code complete (2026-12-26).** The controllers are described in D31. The macOS CI
+  job for Core, planned for milestone 5, came forward to here. Two faults were fixed on the
+  way: a reply could be shown twice if its conversation was reattached just as it landed, and
+  a script provider that threw left the panel unable to send again.
 
 ### Milestone 5 — Avalonia panel (ships as 2.0)
 
@@ -454,8 +462,8 @@ in `CDS.ImageDisplay.Avalonia`, whose image panel that app will use:
 - Key storage per D29.
 - A sample app using `CDS.CSharpScript2.AvaloniaEditor`; the panel itself takes no
   dependency on it (D15).
-- Headless tests under both the Fluent and Fluent2 themes, light and dark. Add a macOS
-  CI job for Core and Avalonia; WinForms stays on the Windows job.
+- Headless tests under both the Fluent and Fluent2 themes, light and dark. Extend the
+  macOS CI job to Avalonia; WinForms stays on the Windows job.
 - **Done when** the sample completes a question, an accepted edit and a rejected edit on
   Windows and macOS, and a saved key survives a restart on both. Keychain is checked by
   hand on a real Mac.
@@ -482,14 +490,19 @@ in `CDS.ImageDisplay.Avalonia`, whose image panel that app will use:
 Separately, for the panel to render, each turn is captured as:
 
 ```csharp
-public sealed record ChatTurn(
-    ChatTurnRole Role,           // User | Assistant
-    string? Text,
-    string? ProposedCode,        // null unless this turn proposed an edit
-    string? EditSummary,
-    EditDisposition Disposition  // None | PendingReview | Accepted | Rejected
-);
+public sealed record ChatTurn
+{
+    public required ChatTurnRole Role { get; init; }            // User | Assistant
+    public string? Text { get; init; }
+    public string? ProposedCode { get; init; }                  // a full replacement, or
+    public IReadOnlyList<ScriptEditHunk>? ProposedHunks { get; init; }   // a patch (D19), or neither
+    public string? EditSummary { get; init; }
+    public EditDisposition Disposition { get; init; }           // None | PendingReview | Accepted | Rejected
+}
 ```
+
+Properties rather than constructor parameters, so that milestone 6 can add attachments without
+a breaking change (D28).
 
 This is the sequence the single panel renders top-to-bottom — it's a display
 projection over the raw API message history, not a replacement for it.

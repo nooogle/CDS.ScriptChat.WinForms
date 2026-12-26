@@ -9,7 +9,7 @@ OpenCvSharp-specific; provider-agnostic (Claude/OpenAI/Grok via
 
 ## Read first
 
-`cds.scriptchat.design.md` (repo root) — architecture, decision log (D1–D30),
+`cds.scriptchat.design.md` (repo root) — architecture, decision log (D1–D31),
 use cases, and current status. Read it before writing code. Don't
 duplicate its content here; if a rule from there matters for every session,
 add a one-line pointer below instead of copying it in full.
@@ -21,11 +21,13 @@ Then the GitHub issues (`gh issue list`) for what is actually next.
 - In the WinForms package, all UI is standard Designer classes (`.cs`/`.Designer.cs`/`.resx`,
   `InitializeComponent()`), editable in the VS 2026 Designer. No code-only
   layout. (D14, D26)
+- Panel behaviour goes in the Core controllers. A UI package only draws, and handles keys
+  and focus. It must not use Core internals. (D28, D31)
 - BYOK only. Never hardcode, log, or transmit an API key anywhere except the
   provider SDK call itself. No telemetry on prompt/response content. (D3)
 - Logging is MEL via `ILoggerFactory`. Every message, at every level, carries
   only structure (lengths, counts, timings, IDs). API keys at no level. New log
-  messages go in `ScriptChatLog` / `ScriptChatWinFormsLog`, not inline. (D16)
+  messages go in `ScriptChatLog`, not inline. (D16)
 - **No content-bearing log message, cache, telemetry report, or diagnostic
   artifact may exist anywhere in this library or its samples, at any level —
   removed outright, never just gated behind an opt-in flag or a default.**
