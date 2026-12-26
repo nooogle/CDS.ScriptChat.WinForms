@@ -1,6 +1,4 @@
-using CDS.ScriptChat.Core;
-
-namespace CDS.ScriptChat.WinForms;
+namespace CDS.ScriptChat.Core;
 
 /// <summary>
 /// Stores the user's own API keys between sessions. Bring-your-own-key only: a key belongs to

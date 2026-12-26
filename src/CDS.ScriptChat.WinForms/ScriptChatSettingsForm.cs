@@ -1,5 +1,7 @@
 using System.ComponentModel;
 
+using CDS.ScriptChat.Core;
+
 using Microsoft.Extensions.Logging;
 
 namespace CDS.ScriptChat.WinForms;

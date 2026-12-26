@@ -1,12 +1,11 @@
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
-
-using CDS.ScriptChat.Core;
 
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace CDS.ScriptChat.WinForms;
+namespace CDS.ScriptChat.Core;
 
 /// <summary>
 /// Stores API keys on disk encrypted with the Windows Data Protection API, scoped to the
@@ -24,7 +23,12 @@ namespace CDS.ScriptChat.WinForms;
 /// keys out of exception messages too; this class deliberately never includes key material in
 /// the exceptions it throws.
 /// </para>
+/// <para>
+/// Windows only: on any other platform every read and write throws
+/// <see cref="PlatformNotSupportedException"/>.
+/// </para>
 /// </remarks>
+[SupportedOSPlatform("windows")]
 public sealed class DpapiApiKeyStore : IApiKeyStore
 {
     /// <summary>

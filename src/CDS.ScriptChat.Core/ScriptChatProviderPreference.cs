@@ -1,6 +1,4 @@
-using CDS.ScriptChat.Core;
-
-namespace CDS.ScriptChat.WinForms;
+namespace CDS.ScriptChat.Core;
 
 /// <summary>
 /// The provider and model a user last chose. Not secret — the API key itself lives in

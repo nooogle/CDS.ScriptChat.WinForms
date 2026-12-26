@@ -10,8 +10,9 @@ namespace CDS.ScriptChat.WinForms;
 /// </summary>
 /// <remarks>
 /// <para>
-/// IDs are banded by area: 2000–2099 the chat panel, 2100–2199 the settings panel, 2200–2299 the
-/// key store. The core library uses the 1000 band.
+/// IDs are banded by area: 2000–2099 the chat panel, 2100–2199 the settings panel, 2205 a
+/// key store failure the settings panel reports. The core library uses the 1000 band and the rest
+/// of 2200–2299.
 /// </para>
 /// <para>
 /// The same discipline applies here as in the core library (D16, D17): no user or model
@@ -213,45 +214,6 @@ internal static partial class ScriptChatWinFormsLog
         Exception exception,
         ScriptChatProvider provider,
         long elapsedMs);
-
-    [LoggerMessage(
-        EventId = 2200,
-        EventName = "ApiKeyLoaded",
-        Level = LogLevel.Information,
-        Message = "Stored API key loaded for {Provider}. Length={ApiKeyLength}")]
-    public static partial void ApiKeyLoaded(this ILogger logger, ScriptChatProvider provider, int apiKeyLength);
-
-    [LoggerMessage(
-        EventId = 2201,
-        EventName = "ApiKeyNotStored",
-        Level = LogLevel.Information,
-        Message = "No API key stored for {Provider} at {Path}.")]
-    public static partial void ApiKeyNotStored(this ILogger logger, ScriptChatProvider provider, string path);
-
-    [LoggerMessage(
-        EventId = 2202,
-        EventName = "ApiKeyUndecryptable",
-        Level = LogLevel.Warning,
-        Message = "The stored {Provider} key at {Path} could not be decrypted — written by a different Windows user, restored from another machine, or corrupt. Treating it as absent.")]
-    public static partial void ApiKeyUndecryptable(this ILogger logger, ScriptChatProvider provider, string path);
-
-    [LoggerMessage(
-        EventId = 2203,
-        EventName = "ApiKeySaved",
-        Level = LogLevel.Information,
-        Message = "API key stored for {Provider} at {Path}. Length={ApiKeyLength}")]
-    public static partial void ApiKeySaved(
-        this ILogger logger,
-        ScriptChatProvider provider,
-        string path,
-        int apiKeyLength);
-
-    [LoggerMessage(
-        EventId = 2204,
-        EventName = "ApiKeyCleared",
-        Level = LogLevel.Information,
-        Message = "Stored API key removed for {Provider}. Existed={Existed}")]
-    public static partial void ApiKeyCleared(this ILogger logger, ScriptChatProvider provider, bool existed);
 
     [LoggerMessage(
         EventId = 2205,
