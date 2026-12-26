@@ -10,9 +10,8 @@ namespace CDS.ScriptChat.WinForms;
 /// </summary>
 /// <remarks>
 /// <para>
-/// IDs are banded by area: 2000–2099 the chat panel, 2100–2199 the settings panel, 2205 a
-/// key store failure the settings panel reports. The core library uses the 1000 band and the rest
-/// of 2200–2299.
+/// 2100–2199 is the settings panel, plus 2205, a key store failure it reports. Every other ID
+/// belongs to the core library.
 /// </para>
 /// <para>
 /// The same discipline applies here as in the core library (D16, D17): no user or model
@@ -23,115 +22,6 @@ namespace CDS.ScriptChat.WinForms;
 /// </remarks>
 internal static partial class ScriptChatWinFormsLog
 {
-    [LoggerMessage(
-        EventId = 2000,
-        EventName = "PanelConfigured",
-        Level = LogLevel.Information,
-        Message = "Chat panel configured. Provider={Provider} Model={ModelId}")]
-    public static partial void PanelConfigured(this ILogger logger, ScriptChatProvider provider, string modelId);
-
-    [LoggerMessage(
-        EventId = 2001,
-        EventName = "PanelConfigurationFailed",
-        Level = LogLevel.Error,
-        Message = "Configuring the chat panel for {Provider} failed; the panel is now unavailable.")]
-    public static partial void PanelConfigurationFailed(
-        this ILogger logger,
-        Exception exception,
-        ScriptChatProvider provider);
-
-    [LoggerMessage(
-        EventId = 2002,
-        EventName = "SessionAttached",
-        Level = LogLevel.Information,
-        Message = "Session attached. ExistingTurns={ExistingTurns} HasScriptProvider={HasScriptProvider} HasScriptSetter={HasScriptSetter}")]
-    public static partial void SessionAttached(
-        this ILogger logger,
-        int existingTurns,
-        bool hasScriptProvider,
-        bool hasScriptSetter);
-
-    [LoggerMessage(
-        EventId = 2003,
-        EventName = "SessionDetached",
-        Level = LogLevel.Information,
-        Message = "Session detached; the panel is inert.")]
-    public static partial void SessionDetached(this ILogger logger);
-
-    [LoggerMessage(
-        EventId = 2004,
-        EventName = "PanelUnavailable",
-        Level = LogLevel.Information,
-        Message = "Chat panel marked unavailable: {Reason}")]
-    public static partial void PanelUnavailable(this ILogger logger, string reason);
-
-    [LoggerMessage(
-        EventId = 2010,
-        EventName = "SendRequested",
-        Level = LogLevel.Information,
-        Message = "Send requested. MessageLength={MessageLength} ScriptLength={ScriptLength}")]
-    public static partial void SendRequested(this ILogger logger, int messageLength, int scriptLength);
-
-    [LoggerMessage(
-        EventId = 2011,
-        EventName = "SendIgnored",
-        Level = LogLevel.Debug,
-        Message = "Send ignored: {Reason}")]
-    public static partial void SendIgnored(this ILogger logger, string reason);
-
-    [LoggerMessage(
-        EventId = 2012,
-        EventName = "SendCompleted",
-        Level = LogLevel.Information,
-        Message = "Send completed in {ElapsedMs}ms. ProposedEdit={ProposedEdit} SymbolLookups={SymbolLookups}")]
-    public static partial void SendCompleted(
-        this ILogger logger,
-        long elapsedMs,
-        bool proposedEdit,
-        int symbolLookups);
-
-    [LoggerMessage(
-        EventId = 2013,
-        EventName = "SendFailed",
-        Level = LogLevel.Error,
-        Message = "Send failed after {ElapsedMs}ms; the failure was shown in the transcript.")]
-    public static partial void SendFailed(this ILogger logger, Exception exception, long elapsedMs);
-
-    [LoggerMessage(
-        EventId = 2020,
-        EventName = "EditAccepted",
-        Level = LogLevel.Information,
-        Message = "Turn {TurnIndex} edit accepted and applied. ScriptLength={ScriptLength}")]
-    public static partial void EditAccepted(this ILogger logger, int turnIndex, int scriptLength);
-
-    [LoggerMessage(
-        EventId = 2021,
-        EventName = "EditRejected",
-        Level = LogLevel.Information,
-        Message = "Turn {TurnIndex} edit rejected.")]
-    public static partial void EditRejected(this ILogger logger, int turnIndex);
-
-    [LoggerMessage(
-        EventId = 2022,
-        EventName = "EditApplyFailed",
-        Level = LogLevel.Error,
-        Message = "Applying turn {TurnIndex}'s accepted edit to the host editor failed; the proposal stays pending.")]
-    public static partial void EditApplyFailed(this ILogger logger, Exception exception, int turnIndex);
-
-    [LoggerMessage(
-        EventId = 2023,
-        EventName = "EditApplyHadNoSetter",
-        Level = LogLevel.Warning,
-        Message = "An edit was accepted but no ScriptTextSetter is configured, so nothing was applied.")]
-    public static partial void EditApplyHadNoSetter(this ILogger logger);
-
-    [LoggerMessage(
-        EventId = 2024,
-        EventName = "EditActionIgnored",
-        Level = LogLevel.Debug,
-        Message = "An accept or reject was ignored: the turn is no longer pending review.")]
-    public static partial void EditActionIgnored(this ILogger logger);
-
     [LoggerMessage(
         EventId = 2100,
         EventName = "ProviderSelectionChanged",

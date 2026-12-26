@@ -17,10 +17,12 @@ partial class ScriptChatPanel
         {
             components?.Dispose();
 
-            // Only set when Configure built the client; an attached session's client belongs
-            // to the caller.
-            _ownedChatClient?.Dispose();
-            _ownedChatClient = null;
+            // Detached first: a turn still in flight finishes against the controller, and must not
+            // reach controls that are gone.
+            _controller.PropertyChanged -= OnControllerPropertyChanged;
+            _controller.EditAccepted -= OnControllerEditAccepted;
+            ((System.Collections.Specialized.INotifyCollectionChanged)_controller.Transcript).CollectionChanged -= OnTranscriptChanged;
+            _controller.Dispose();
         }
 
         base.Dispose(disposing);
