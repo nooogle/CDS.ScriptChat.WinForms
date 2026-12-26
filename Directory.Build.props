@@ -23,7 +23,8 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
 		<LangVersion>latest</LangVersion>
-		<TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+		<TreatWarningsAsErrors Condition="'$(Configuration)' == 'Release'">true</TreatWarningsAsErrors>
+		<Deterministic>true</Deterministic>
 	</PropertyGroup>
 
 	<PropertyGroup>
@@ -48,8 +49,14 @@
 		     height-based prerelease (0.1.0-alpha.0.N), so every commit produces a
 		     distinct version — which is what stops a local feed consumer picking
 		     up a stale package from the global NuGet cache. -->
-		<MinVerTagPrefix>V</MinVerTagPrefix>
+		<MinVerTagPrefix>v</MinVerTagPrefix>
 		<MinVerMinimumMajorMinor>2.0</MinVerMinimumMajorMinor>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<!-- The CDS.* standard for WinForms; projects without WinForms ignore both. -->
+		<ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+		<ForceDesignerDpiUnaware>true</ForceDesignerDpiUnaware>
 	</PropertyGroup>
 
 	<PropertyGroup>
@@ -57,12 +64,5 @@
 		     them shows up there too. They still only run on Windows. -->
 		<EnableWindowsTargeting>true</EnableWindowsTargeting>
 	</PropertyGroup>
-
-	<ItemGroup>
-		<PackageReference Include="MinVer" Version="8.0.0">
-			<PrivateAssets>all</PrivateAssets>
-			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-		</PackageReference>
-	</ItemGroup>
 
 </Project>
