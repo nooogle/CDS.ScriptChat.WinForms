@@ -1,11 +1,14 @@
 <Project>
 
   <!-- NuGet audit: high/critical advisories break the build in CI only, so a
-       new advisory published mid-session never blocks local work. -->
+       new advisory published mid-session never blocks local work. The exemptions
+       are needed because TreatWarningsAsErrors would otherwise include them all. -->
   <PropertyGroup>
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
     <WarningsAsErrors Condition="'$(CI)' == 'true'">$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902</WarningsNotAsErrors>
+    <WarningsNotAsErrors Condition="'$(CI)' != 'true'">$(WarningsNotAsErrors);NU1903;NU1904</WarningsNotAsErrors>
   </PropertyGroup>
 
 	<PropertyGroup>
